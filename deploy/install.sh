@@ -18,8 +18,12 @@ mkdir -p "$ROOT"/{artifacts,backups,cache,logs,locks}
 exec 9>"$ROOT/locks/deployment.lock"
 flock -n 9
 if docker inspect "$ROLLBACK" >/dev/null 2>&1; then
-  echo "Existing rollback container $ROLLBACK must be reviewed before another deployment." >&2
-  exit 1
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$ROLLBACK")" == true ]]; then
+    echo "Existing rollback container is running; refusing to modify it." >&2; exit 1
+  fi
+  ARCHIVE="$ROLLBACK-$(date +%Y%m%d-%H%M%S)"
+  docker rename "$ROLLBACK" "$ARCHIVE"
+  echo "Previous stopped rollback preserved as $ARCHIVE."
 fi
 if ! docker pull "$IMAGE"; then
   echo "Registry image unavailable; building the checked-out release source locally."
@@ -71,7 +75,7 @@ for path in / /privacy /products /faq /protocol /transparency /statistics /site.
 done
 trap - ERR
 echo "Open Telemetry $VERSION deployed at https://telemetry.gigabytegrove.net"
-echo "Administrator: admin; retrieve password locally from $DATA/admin-password"
+echo "Administrator: admin; change password at /admin/password. Initial bootstrap credential: $DATA/admin-password (before first password change)."
 echo "Products are disabled on a new database; existing settings are preserved."
 if [[ "$OLD" == 1 ]]; then
   echo "Previous container retained, stopped, as $ROLLBACK."

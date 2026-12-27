@@ -1,19 +1,24 @@
 # Architecture and rollout
 
-## Current release
+The service consists of a standalone Go HTTP application and embedded SQLite. A reverse proxy terminates HTTPS. The public portal, reporting API and administration query the same database. The application does not require a dedicated database or analytics sidecar.
 
-Open Telemetry 0.1.0 is a single Go application container with embedded SQLite, persistent /data, public informational pages, private ID lookup/export, report ingestion, deletion, product registration/activation, private administration, and optional aggregate public statistics. No database sidecar or tracking provider.
+Product registration is separate from client implementation. The reporting client generates a random ID and independent write credential, applies its documented policy, and sends the narrow payload asynchronously. The API accepts reports only for enabled products. Administrative credentials use a locally persisted salted verifier after the bootstrap password is replaced.
 
-Official brand: https://gigabytegrove.com. Infrastructure: https://telemetry.gigabytegrove.net. The locally bundled logo and favicon come from the actual official website. The visual design follows its dark theme, gold #D4AF37, deep black #050506 and system typography.
+## Release process
+
+Open Telemetry is built on dockeradm using temporary build containers in /root/builds/open-telemetry. Build and publish with deploy/release.sh, then deploy using deploy/install.sh. No GitHub Actions. The previous container and database backup are preserved; the production hostname and port stay unchanged.
 
 ## Rollout
 
-1. Deploy the first standalone release.
-2. Verify proxy and upstream infrastructure logging, backups, restore, retention, public access and administration.
-3. Finalize product-specific reporting and applicable consent policies.
-4. Publish advance notices and qualify the first client (Tapo Local is the proposed first integration).
-5. Enable only approved products, release clients through normal channels, and verify the portal against the transmitted data.
+1. Deploy and verify the public Transparency Center and administration.
+2. Audit upstream logging, backup expiration and restore procedures.
+3. Establish product-specific reporting policies, applicable consent and distribution requirements.
+4. Notify existing users and qualify a client through the reporting protocol checklist.
+5. Enable the relevant product and release the client through its normal release channel.
+6. Verify records against the actual outgoing data and repeat per product.
 
-Future improvements: aggregate historical trend snapshots, UI-controlled backup and restore, optional per-product configurable retention, client libraries, and in-app policy/record links. These are not claimed as implemented in this release.
+Tapo Local is the proposed first client. Its optional device count and model totals can be used to inform compatibility priorities.
 
-Public statistics show currently retained counts and active-version distribution. They do not represent lifetime installations or distinct people.
+## Future work
+
+Potential improvements include historical aggregate snapshots, additional administrative backup/restore controls and reusable client libraries. These are not represented as current functionality. Public aggregate statistics are observations of participating installations rather than lifetime installations or distinct people.

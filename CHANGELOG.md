@@ -1,3 +1,12 @@
+# Open Telemetry 0.1.1
+
+- Administrator-selected password through the authenticated dashboard, with current-password confirmation, CSRF protection, salted PBKDF2-SHA256 storage, persistent recovery CLI and authentication throttling.
+- Expanded site content: reporting purpose, actual fields and limits, retention, report lifecycle, identifiers, consent, deletion, compatibility and operational boundaries.
+- Reworked branded public layout, article navigation, accessible FAQ disclosures, structured data tables, coherent footer and responsive settings page.
+- Expanded repository documentation with administrator recovery, full developer qualification checklist, and product-specific policies.
+- Preserve earlier stopped rollback containers during subsequent upgrades; no data or product settings are reset.
+- Reporting API v1 and its payload remain unchanged. No client software has been modified.
+
 # Open Telemetry 0.1.0
 
 - First standalone Go and embedded SQLite release.

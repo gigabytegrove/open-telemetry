@@ -30,7 +30,7 @@ import (
 //go:embed web/* templates/*
 var assets embed.FS
 
-const version = "0.1.0"
+const version = "0.1.1"
 const day = 24 * time.Hour
 
 var slugRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,39}$")
@@ -79,17 +79,22 @@ type page struct {
 	Devices                                       []stat
 	Public                                        bool
 	Version                                       string
+	Retention                                     int
 }
 type app struct {
-	db        *sql.DB
-	tmpl      *template.Template
-	password  [32]byte
-	csrf      string
-	retention int
-	public    bool
-	mu        sync.Mutex
-	budget    int
-	window    time.Time
+	db           *sql.DB
+	tmpl         *template.Template
+	password     adminCredential
+	passwordFile string
+	passwordMu   sync.Mutex
+	authFailures int
+	authWindow   time.Time
+	csrf         string
+	retention    int
+	public       bool
+	mu           sync.Mutex
+	budget       int
+	window       time.Time
 }
 
 func env(k, d string) string {
@@ -130,7 +135,11 @@ func newApp(db *sql.DB, password string, retention int, public bool) (*app, erro
 	if e != nil {
 		return nil, e
 	}
-	return &app{db: db, tmpl: t, password: sha256.Sum256([]byte(password)), csrf: secret(), retention: retention, public: public}, nil
+	credential, e := parseAdminCredential(password)
+	if e != nil {
+		return nil, e
+	}
+	return &app{db: db, tmpl: t, password: credential, csrf: secret(), retention: retention, public: public}, nil
 }
 func (a *app) limit() bool {
 	a.mu.Lock()
@@ -161,6 +170,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /statistics", a.statsPage)
 	mux.HandleFunc("GET /admin", a.admin)
 	mux.HandleFunc("POST /admin/products", a.adminProduct)
+	mux.HandleFunc("GET /admin/password", a.passwordSettings)
+	mux.HandleFunc("POST /admin/password", a.changePassword)
 	for _, name := range []string{"privacy", "faq", "protocol", "transparency"} {
 		name := name
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +201,9 @@ func (a *app) routes() http.Handler {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		if strings.HasPrefix(r.URL.Path, "/admin") || r.URL.Path == "/lookup" || strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
 		if !a.limit() {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "rate limit exceeded", 429)
@@ -523,8 +536,13 @@ func (a *app) statsPage(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) auth(w http.ResponseWriter, r *http.Request) bool {
 	u, p, ok := r.BasicAuth()
-	h := sha256.Sum256([]byte(p))
-	if !ok || u != "admin" || subtle.ConstantTimeCompare(h[:], a.password[:]) != 1 {
+	valid, limited := a.authenticate(u, p, ok)
+	if limited {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "Too many authentication failures. Try again in a minute.", 429)
+		return false
+	}
+	if !valid {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Open Telemetry administration", charset="UTF-8"`)
 		http.Error(w, "Authentication required", 401)
 		return false
@@ -597,6 +615,7 @@ func (a *app) cleanup() error {
 }
 func (a *app) render(w http.ResponseWriter, name string, p page) {
 	p.Version = version
+	p.Retention = a.retention
 	var b bytes.Buffer
 	if e := a.tmpl.ExecuteTemplate(&b, name, &p); e != nil {
 		http.Error(w, "page unavailable", 500)
@@ -622,6 +641,13 @@ func main() {
 	if e := os.MkdirAll(data, 0700); e != nil {
 		log.Fatal("cannot initialize data directory")
 	}
+	passwordFile := env("TELEMETRY_ADMIN_PASSWORD_FILE", filepath.Join(data, "admin-password"))
+	if len(os.Args) == 2 && os.Args[1] == "reset-admin-password" {
+		if e := resetAdminPassword(passwordFile); e != nil {
+			log.Fatal("administrator password reset failed: ", e)
+		}
+		return
+	}
 	db, e := openDB(filepath.Join(data, "telemetry.db"))
 	if e != nil {
 		log.Fatal("database initialization failed")
@@ -633,14 +659,12 @@ func main() {
 		}
 		return
 	}
-	pw, e := os.ReadFile(env("TELEMETRY_ADMIN_PASSWORD_FILE", filepath.Join(data, "admin-password")))
+	pw, e := os.ReadFile(passwordFile)
 	if e != nil {
 		log.Fatal("administrator password file is required")
 	}
 	password := strings.TrimSpace(string(pw))
-	if len(password) < 24 {
-		log.Fatal("administrator password must contain at least 24 characters")
-	}
+
 	retention, e := strconv.Atoi(env("TELEMETRY_RETENTION_DAYS", "365"))
 	if e != nil || retention < 30 || retention > 365 {
 		log.Fatal("retention must be 30–365 days")
@@ -649,6 +673,7 @@ func main() {
 	if e != nil {
 		log.Fatal("template initialization failed")
 	}
+	a.passwordFile = passwordFile
 	if a.cleanup() != nil {
 		log.Fatal("retention cleanup failed")
 	}

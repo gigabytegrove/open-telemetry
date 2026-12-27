@@ -46,3 +46,42 @@ DELETE /api/v1/installations with the same authorization header, JSON media type
 ## Transparency portal
 
 The visible installation ID is a read capability. POST /lookup accepts form-encoded installation_id and optional action=export to return a JSON download. No ID in URL, no record browsing. Public statistics are aggregate only and disabled by default. No raw request logging; upstream proxy configuration must be audited separately.
+
+## Field limits and schema behavior
+
+| Field | Validation |
+| --- | --- |
+| product | Registered slug, lowercase letter followed by 1–39 lowercase letters, digits or hyphens |
+| version / home_assistant_version | Digit first; up to 64 characters from letters, digits, dot, plus, underscore and hyphen |
+| installation_id | Registered prefix, hyphen and canonical lowercase UUIDv4 |
+| device_statistics.total_devices | Integer 0–100,000 |
+| device_statistics.models | At most 256 keys; uppercase letters, digits and hyphens, 1–32 characters; positive quantities no greater than 100,000 and equal in sum to total_devices when supplied |
+
+The server accepts JSON only on the reporting/deletion endpoints. Unexpected fields, trailing JSON data, malformed identifiers and invalid product-specific fields produce 400. Product acceptance is managed in administration and a disabled product returns 503 without recording the report. Never send model-count data without affirmative permission.
+
+### Response interpretation
+
+| HTTP | Example error code | Client behavior |
+| --- | --- | --- |
+| 400 | invalid_report, unknown_product, invalid_product_fields | Correct the data; do not blindly retry |
+| 401 | invalid_write_token | Check token generation and local storage |
+| 403 | installation_authentication_failed | Preserve the local token and investigate identity mismatch |
+| 404 | installation_not_found | No matching deletion record or token; do not expose details |
+| 415 | application_json_required | Correct Content-Type |
+| 429 | registration_capacity, retry_after_one_second | Back off; apply jitter |
+| 503 | reporting_not_enabled, unavailable | Retry later without blocking normal operation |
+
+A global application request limit also returns HTTP 429, with a Retry-After header. It does not rely on persistent IP-based identifiers.
+
+## Client qualification checklist
+
+- Generate one product-specific ID and independent random write token; verify persistence across restart and update.
+- Confirm that multiple config entries in a single HA instance do not mint independent reporting IDs for the same integration.
+- Confirm the product-specific policy is established before the first request.
+- Test basic payload and optional count-only/model-count requests where supported.
+- Test withdrawal by sending a report without the optional object and checking the retained JSON.
+- Test the user-visible ID against the public portal; never include the write token in diagnostics.
+- Test invalid payloads, disabled products, offline mode, request timeout and bounded retry.
+- Confirm authenticated deletion removes the record and that disabled reporting does not recreate it.
+- Inspect client and upstream logging for IDs, tokens, raw payloads and IP addresses.
+- Document the exact information, settings, endpoint and limitations in the client release.
