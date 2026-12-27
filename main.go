@@ -1,0 +1,667 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"log"
+	_ "modernc.org/sqlite"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web/* templates/*
+var assets embed.FS
+
+const version = "0.1.0"
+const day = 24 * time.Hour
+
+var slugRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,39}$")
+var prefixRE = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}$")
+var idRE = regexp.MustCompile("^[A-Z][A-Z0-9]{1,11}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+var versionRE = regexp.MustCompile("^[0-9][0-9A-Za-z.+_-]{0,63}$")
+var modelRE = regexp.MustCompile("^[A-Z0-9][A-Z0-9-]{0,31}$")
+
+type product struct {
+	Slug, Name, Prefix   string
+	HA, Devices, Enabled bool
+}
+type report struct {
+	Product string   `json:"product"`
+	Version string   `json:"version"`
+	ID      string   `json:"installation_id"`
+	HA      string   `json:"home_assistant_version,omitempty"`
+	Devices *devices `json:"device_statistics,omitempty"`
+}
+type devices struct {
+	Total  int            `json:"total_devices"`
+	Models map[string]int `json:"models,omitempty"`
+}
+type record struct {
+	Product string `json:"product"`
+	Version string `json:"version"`
+	ID      string `json:"installation_id"`
+	Contact string `json:"last_contact"`
+	HA      string `json:"home_assistant_version,omitempty"`
+}
+type view struct {
+	ID      string   `json:"installation_id"`
+	History []record `json:"history"`
+	Devices *devices `json:"latest_device_statistics,omitempty"`
+}
+type stat struct {
+	Product, Version string
+	Count            int
+}
+type page struct {
+	Title, Current, Error, Notice, ID, JSON, CSRF string
+	Products                                      []product
+	View                                          *view
+	Stats                                         []stat
+	Active, Week, Today, Total                    int
+	Devices                                       []stat
+	Public                                        bool
+	Version                                       string
+}
+type app struct {
+	db        *sql.DB
+	tmpl      *template.Template
+	password  [32]byte
+	csrf      string
+	retention int
+	public    bool
+	mu        sync.Mutex
+	budget    int
+	window    time.Time
+}
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+func secret() string {
+	b := make([]byte, 32)
+	if _, e := rand.Read(b); e != nil {
+		panic(e)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+func openDB(path string) (*sql.DB, error) {
+	db, e := sql.Open("sqlite", path)
+	if e != nil {
+		return nil, e
+	}
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000", "PRAGMA secure_delete=ON", `CREATE TABLE IF NOT EXISTS products(slug TEXT PRIMARY KEY,name TEXT NOT NULL,prefix TEXT NOT NULL UNIQUE,ha INTEGER NOT NULL,devices INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 0)`, `CREATE TABLE IF NOT EXISTS installs(id TEXT PRIMARY KEY,product TEXT NOT NULL REFERENCES products(slug),key_hash BLOB NOT NULL,version TEXT NOT NULL,ha TEXT NOT NULL,last_contact INTEGER NOT NULL,devices TEXT NOT NULL DEFAULT '')`, `CREATE TABLE IF NOT EXISTS reports(id TEXT NOT NULL REFERENCES installs(id) ON DELETE CASCADE,contact INTEGER NOT NULL,version TEXT NOT NULL,ha TEXT NOT NULL,PRIMARY KEY(id,contact))`, `CREATE INDEX IF NOT EXISTS reports_contact ON reports(contact)`, `CREATE INDEX IF NOT EXISTS installs_contact ON installs(last_contact)`} {
+		if _, e = db.Exec(q); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	for _, p := range []product{{"tapo-local", "Tapo Local", "TPL", true, true, false}, {"monita-ha", "Monita for Home Assistant", "MHA", true, false, false}, {"ho-smart-ha", "Ho-Smart-HA", "HSH", true, false, false}, {"ha-probulator", "HA Probulator", "HAP", true, false, false}, {"hasdr", "HASDR", "SDR", true, false, false}, {"monita", "Monita", "MON", false, false, false}, {"zero1nas", "Zero1NAS", "Z1N", false, false, false}, {"zero1connect", "Zero1Connect", "Z1C", false, false, false}, {"calden", "Calden", "CAL", false, false, false}, {"recipecove", "RecipeCove", "RCP", false, false, false}, {"simplescp", "SimpleSCP", "SCP", false, false, false}, {"npm-improved", "NPM Improved", "NPM", false, false, false}, {"os-central", "OS Central", "OSC", false, false, false}, {"yaymo", "YayMo", "YMO", false, false, false}} {
+		if _, e = db.Exec("INSERT OR IGNORE INTO products VALUES(?,?,?,?,?,?)", p.Slug, p.Name, p.Prefix, p.HA, p.Devices, p.Enabled); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	return db, nil
+}
+func newApp(db *sql.DB, password string, retention int, public bool) (*app, error) {
+	t, e := template.ParseFS(assets, "templates/*.html")
+	if e != nil {
+		return nil, e
+	}
+	return &app{db: db, tmpl: t, password: sha256.Sum256([]byte(password)), csrf: secret(), retention: retention, public: public}, nil
+}
+func (a *app) limit() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if time.Since(a.window) >= time.Minute {
+		a.window = time.Now()
+		a.budget = 0
+	}
+	a.budget++
+	return a.budget <= 6000
+}
+func (a *app) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if a.db.PingContext(r.Context()) != nil {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("POST /api/v1/reports", a.accept)
+	mux.HandleFunc("DELETE /api/v1/installations", a.remove)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		a.render(w, "index", page{Title: "Your installation. Your records.", Current: "home"})
+	})
+	mux.HandleFunc("POST /lookup", a.lookup)
+	mux.HandleFunc("GET /products", a.productsPage)
+	mux.HandleFunc("GET /statistics", a.statsPage)
+	mux.HandleFunc("GET /admin", a.admin)
+	mux.HandleFunc("POST /admin/products", a.adminProduct)
+	for _, name := range []string{"privacy", "faq", "protocol", "transparency"} {
+		name := name
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+			a.render(w, name, page{Title: map[string]string{"privacy": "Privacy and retention", "faq": "Frequently asked questions", "protocol": "Reporting specification", "transparency": "Transparency commitments"}[name], Current: name})
+		})
+	}
+	web, _ := fs.Sub(assets, "web")
+	for _, name := range []string{"site.css", "logo.svg", "favicon.png"} {
+		name := name
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, web, name) })
+	}
+	// Retain old informational site links.
+	for _, name := range []string{"index", "privacy", "faq", "protocol", "products"} {
+		name := name
+		mux.HandleFunc("GET /"+name+".html", func(w http.ResponseWriter, r *http.Request) {
+			target := "/" + name
+			if name == "index" {
+				target = "/"
+			}
+			http.Redirect(w, r, target, 301)
+		})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		if !a.limit() {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "rate limit exceeded", 429)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+func respond(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+func problem(w http.ResponseWriter, status int, code string) {
+	respond(w, status, map[string]string{"error": code})
+}
+func readJSON(w http.ResponseWriter, r *http.Request, target any) bool {
+	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		problem(w, 415, "application_json_required")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if d.Decode(target) != nil || d.Decode(new(any)) != io.EOF {
+		problem(w, 400, "invalid_payload")
+		return false
+	}
+	return true
+}
+func token(r *http.Request) ([32]byte, bool) {
+	v := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	b, e := base64.RawURLEncoding.DecodeString(v)
+	if e != nil || len(b) != 32 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256(b), true
+}
+func (a *app) accept(w http.ResponseWriter, r *http.Request) {
+	key, ok := token(r)
+	if !ok {
+		problem(w, 401, "invalid_write_token")
+		return
+	}
+	var x report
+	if !readJSON(w, r, &x) {
+		return
+	}
+	if !slugRE.MatchString(x.Product) || !idRE.MatchString(x.ID) || !versionRE.MatchString(x.Version) {
+		problem(w, 400, "invalid_report")
+		return
+	}
+	tx, e := a.db.BeginTx(r.Context(), nil)
+	if e != nil {
+		problem(w, 503, "unavailable")
+		return
+	}
+	defer tx.Rollback()
+	var p product
+	e = tx.QueryRow("SELECT slug,name,prefix,ha,devices,enabled FROM products WHERE slug=?", x.Product).Scan(&p.Slug, &p.Name, &p.Prefix, &p.HA, &p.Devices, &p.Enabled)
+	if errors.Is(e, sql.ErrNoRows) {
+		problem(w, 400, "unknown_product")
+		return
+	}
+	if e != nil {
+		problem(w, 503, "unavailable")
+		return
+	}
+	if !p.Enabled {
+		problem(w, 503, "reporting_not_enabled")
+		return
+	}
+	if !strings.HasPrefix(x.ID, p.Prefix+"-") || (p.HA && !versionRE.MatchString(x.HA)) || (!p.HA && x.HA != "") {
+		problem(w, 400, "invalid_product_fields")
+		return
+	}
+	optional := ""
+	if x.Devices != nil {
+		if !p.Devices || x.Devices.Total < 0 || x.Devices.Total > 100000 || len(x.Devices.Models) > 256 {
+			problem(w, 400, "invalid_device_statistics")
+			return
+		}
+		sum := 0
+		for m, c := range x.Devices.Models {
+			if !modelRE.MatchString(m) || c < 1 || c > 100000 {
+				problem(w, 400, "invalid_model_statistics")
+				return
+			}
+			sum += c
+		}
+		if len(x.Devices.Models) > 0 && sum != x.Devices.Total {
+			problem(w, 400, "model_counts_must_match_total")
+			return
+		}
+		b, _ := json.Marshal(x.Devices)
+		optional = string(b)
+	}
+	var oldKey []byte
+	var oldProduct, oldVersion, oldHA, oldOptional string
+	var last int64
+	e = tx.QueryRow("SELECT key_hash,product,version,ha,last_contact,devices FROM installs WHERE id=?", x.ID).Scan(&oldKey, &oldProduct, &oldVersion, &oldHA, &last, &oldOptional)
+	now := time.Now().UTC().Unix()
+	if errors.Is(e, sql.ErrNoRows) {
+		// Bounded enrollment to limit unauthenticated storage abuse.
+		var recent int
+		if e = tx.QueryRow("SELECT COUNT(*) FROM installs WHERE last_contact>=?", now-60).Scan(&recent); e != nil || recent >= 1000 {
+			problem(w, 429, "registration_capacity")
+			return
+		}
+		_, e = tx.Exec("INSERT INTO installs VALUES(?,?,?,?,?,?,?)", x.ID, x.Product, key[:], x.Version, x.HA, now, optional)
+	} else if e == nil {
+		if subtle.ConstantTimeCompare(key[:], oldKey) != 1 || oldProduct != x.Product {
+			problem(w, 403, "installation_authentication_failed")
+			return
+		}
+		if now-last < 3600 && x.Version == oldVersion && x.HA == oldHA && optional == oldOptional {
+			respond(w, 200, map[string]any{"accepted": true, "last_contact": stamp(last), "deduplicated": true})
+			return
+		}
+		if now <= last {
+			problem(w, 429, "retry_after_one_second")
+			return
+		}
+		_, e = tx.Exec("UPDATE installs SET version=?,ha=?,last_contact=?,devices=? WHERE id=?", x.Version, x.HA, now, optional, x.ID)
+	}
+	if e != nil {
+		problem(w, 503, "unavailable")
+		return
+	}
+	if _, e = tx.Exec("INSERT INTO reports VALUES(?,?,?,?)", x.ID, now, x.Version, x.HA); e != nil {
+		problem(w, 503, "unavailable")
+		return
+	}
+	if tx.Commit() != nil {
+		problem(w, 503, "unavailable")
+		return
+	}
+	respond(w, 200, map[string]any{"accepted": true, "last_contact": stamp(now)})
+}
+func stamp(t int64) string { return time.Unix(t, 0).UTC().Format(time.RFC3339) }
+func (a *app) remove(w http.ResponseWriter, r *http.Request) {
+	key, ok := token(r)
+	if !ok {
+		problem(w, 401, "invalid_write_token")
+		return
+	}
+	var x struct {
+		ID string `json:"installation_id"`
+	}
+	if !readJSON(w, r, &x) {
+		return
+	}
+	if !idRE.MatchString(x.ID) {
+		problem(w, 400, "invalid_installation_id")
+		return
+	}
+	result, e := a.db.ExecContext(r.Context(), "DELETE FROM installs WHERE id=? AND key_hash=?", x.ID, key[:])
+	if e != nil {
+		problem(w, 503, "unavailable")
+		return
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		problem(w, 404, "installation_not_found")
+		return
+	}
+	respond(w, 200, map[string]bool{"deleted": true})
+}
+func (a *app) getView(id string) (*view, error) {
+	if !idRE.MatchString(id) {
+		return nil, sql.ErrNoRows
+	}
+	v := &view{ID: id, History: []record{}}
+	var optional string
+	var p string
+	if e := a.db.QueryRow("SELECT product,devices FROM installs WHERE id=?", id).Scan(&p, &optional); e != nil {
+		return nil, e
+	}
+	rows, e := a.db.Query("SELECT contact,version,ha FROM reports WHERE id=? ORDER BY contact DESC", id)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t int64
+		x := record{Product: p, ID: id}
+		if e = rows.Scan(&t, &x.Version, &x.HA); e != nil {
+			return nil, e
+		}
+		x.Contact = stamp(t)
+		v.History = append(v.History, x)
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	if optional != "" {
+		v.Devices = &devices{}
+		if e = json.Unmarshal([]byte(optional), v.Devices); e != nil {
+			return nil, e
+		}
+	}
+	return v, nil
+}
+func (a *app) lookup(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	if r.ParseForm() != nil {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	id := strings.TrimSpace(r.PostForm.Get("installation_id"))
+	p := page{Title: "Installation records", Current: "home", ID: id}
+	v, e := a.getView(id)
+	if errors.Is(e, sql.ErrNoRows) {
+		p.Error = "No retained records match that identifier. Check the identifier and try again."
+	} else if e != nil {
+		p.Error = "Records are temporarily unavailable."
+	} else {
+		p.View = v
+		b, _ := json.MarshalIndent(v, "", "  ")
+		p.JSON = string(b)
+		if r.PostForm.Get("action") == "export" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Disposition", "attachment; filename=installation-records.json")
+			w.Write(b)
+			return
+		}
+	}
+	a.render(w, "index", p)
+}
+func (a *app) allProducts() ([]product, error) {
+	rows, e := a.db.Query("SELECT slug,name,prefix,ha,devices,enabled FROM products ORDER BY name")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var ps []product
+	for rows.Next() {
+		var p product
+		if e = rows.Scan(&p.Slug, &p.Name, &p.Prefix, &p.HA, &p.Devices, &p.Enabled); e != nil {
+			return nil, e
+		}
+		ps = append(ps, p)
+	}
+	return ps, rows.Err()
+}
+func (a *app) productsPage(w http.ResponseWriter, r *http.Request) {
+	p, e := a.allProducts()
+	if e != nil {
+		http.Error(w, "unavailable", 503)
+		return
+	}
+	a.render(w, "products", page{Title: "Participating software", Current: "products", Products: p})
+}
+func (a *app) statistics(p *page, public bool) error {
+	now := time.Now().Unix()
+	var e error
+	e = a.db.QueryRow("SELECT COUNT(*),COALESCE(SUM(last_contact>=?),0),COALESCE(SUM(last_contact>=?),0),COALESCE(SUM(last_contact>=?),0) FROM installs", now-30*86400, now-7*86400, now-86400).Scan(&p.Total, &p.Active, &p.Week, &p.Today)
+	if e != nil {
+		return e
+	}
+	q := "SELECT product,version,COUNT(*) FROM installs WHERE last_contact>=? GROUP BY product,version"
+	if public {
+		q += " HAVING COUNT(*)>=5"
+	}
+	q += " ORDER BY product,COUNT(*) DESC"
+	rows, e := a.db.Query(q, now-30*86400)
+	if e != nil {
+		return e
+	}
+	for rows.Next() {
+		var s stat
+		if e = rows.Scan(&s.Product, &s.Version, &s.Count); e != nil {
+			rows.Close()
+			return e
+		}
+		p.Stats = append(p.Stats, s)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if !public {
+		rows, e = a.db.Query("SELECT product,devices FROM installs WHERE last_contact>=? AND devices<>''", now-30*86400)
+		if e != nil {
+			return e
+		}
+		totals := map[string]int{}
+		for rows.Next() {
+			var prod, raw string
+			if e = rows.Scan(&prod, &raw); e != nil {
+				rows.Close()
+				return e
+			}
+			var d devices
+			if json.Unmarshal([]byte(raw), &d) == nil {
+				totals[prod+"\x00"+"All reported devices"] += d.Total
+				for m, n := range d.Models {
+					totals[prod+"\x00"+m] += n
+				}
+			}
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		for k, n := range totals {
+			parts := strings.Split(k, "\x00")
+			p.Devices = append(p.Devices, stat{parts[0], parts[1], n})
+		}
+		sort.Slice(p.Devices, func(i, j int) bool {
+			return p.Devices[i].Product+p.Devices[i].Version < p.Devices[j].Product+p.Devices[j].Version
+		})
+	}
+	return nil
+}
+func (a *app) statsPage(w http.ResponseWriter, r *http.Request) {
+	p := page{Title: "Installation statistics", Current: "statistics", Public: a.public}
+	if a.public {
+		if e := a.statistics(&p, true); e != nil {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		if p.Total < 5 {
+			p.Public = false
+		}
+	}
+	a.render(w, "statistics", p)
+}
+func (a *app) auth(w http.ResponseWriter, r *http.Request) bool {
+	u, p, ok := r.BasicAuth()
+	h := sha256.Sum256([]byte(p))
+	if !ok || u != "admin" || subtle.ConstantTimeCompare(h[:], a.password[:]) != 1 {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Open Telemetry administration", charset="UTF-8"`)
+		http.Error(w, "Authentication required", 401)
+		return false
+	}
+	return true
+}
+func (a *app) admin(w http.ResponseWriter, r *http.Request) {
+	if !a.auth(w, r) {
+		return
+	}
+	p := page{Title: "Administration", Current: "admin", CSRF: a.csrf}
+	var e error
+	p.Products, e = a.allProducts()
+	if e != nil || a.statistics(&p, false) != nil {
+		http.Error(w, "unavailable", 503)
+		return
+	}
+	a.render(w, "admin", p)
+}
+func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
+	if !a.auth(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if r.ParseForm() != nil || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
+		http.Error(w, "invalid form", 403)
+		return
+	}
+	slug := r.PostForm.Get("slug")
+	if !slugRE.MatchString(slug) {
+		http.Error(w, "invalid product", 400)
+		return
+	}
+	var e error
+	switch r.PostForm.Get("action") {
+	case "enable", "disable":
+		_, e = a.db.Exec("UPDATE products SET enabled=? WHERE slug=?", r.PostForm.Get("action") == "enable", slug)
+	case "register":
+		name := strings.TrimSpace(r.PostForm.Get("name"))
+		prefix := r.PostForm.Get("prefix")
+		if len(name) < 2 || len(name) > 80 || !prefixRE.MatchString(prefix) {
+			http.Error(w, "invalid product details", 400)
+			return
+		}
+		_, e = a.db.Exec("INSERT INTO products VALUES(?,?,?,?,?,0)", slug, name, prefix, r.PostForm.Get("ha") == "on", false)
+	default:
+		http.Error(w, "invalid action", 400)
+		return
+	}
+	if e != nil {
+		http.Error(w, "product update failed; check for duplicate slug or prefix", 409)
+		return
+	}
+	http.Redirect(w, r, "/admin", 303)
+}
+func (a *app) cleanup() error {
+	cut := time.Now().Add(-time.Duration(a.retention) * day).Unix()
+	tx, e := a.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec("DELETE FROM installs WHERE last_contact<?", cut); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM reports WHERE contact<?", cut); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+func (a *app) render(w http.ResponseWriter, name string, p page) {
+	p.Version = version
+	var b bytes.Buffer
+	if e := a.tmpl.ExecuteTemplate(&b, name, &p); e != nil {
+		http.Error(w, "page unavailable", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(b.Bytes())
+}
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		client := http.Client{Timeout: 3 * time.Second}
+		r, e := client.Get("http://127.0.0.1:8796/healthz")
+		if e != nil {
+			os.Exit(1)
+		}
+		defer r.Body.Close()
+		if r.StatusCode != 200 {
+			os.Exit(1)
+		}
+		return
+	}
+	data := env("TELEMETRY_DATA", "/data")
+	if e := os.MkdirAll(data, 0700); e != nil {
+		log.Fatal("cannot initialize data directory")
+	}
+	db, e := openDB(filepath.Join(data, "telemetry.db"))
+	if e != nil {
+		log.Fatal("database initialization failed")
+	}
+	defer db.Close()
+	if len(os.Args) == 3 && os.Args[1] == "backup" {
+		if _, e = db.Exec("VACUUM INTO ?", os.Args[2]); e != nil {
+			log.Fatal("backup failed")
+		}
+		return
+	}
+	pw, e := os.ReadFile(env("TELEMETRY_ADMIN_PASSWORD_FILE", filepath.Join(data, "admin-password")))
+	if e != nil {
+		log.Fatal("administrator password file is required")
+	}
+	password := strings.TrimSpace(string(pw))
+	if len(password) < 24 {
+		log.Fatal("administrator password must contain at least 24 characters")
+	}
+	retention, e := strconv.Atoi(env("TELEMETRY_RETENTION_DAYS", "365"))
+	if e != nil || retention < 30 || retention > 365 {
+		log.Fatal("retention must be 30–365 days")
+	}
+	a, e := newApp(db, password, retention, env("TELEMETRY_PUBLIC_STATS", "false") == "true")
+	if e != nil {
+		log.Fatal("template initialization failed")
+	}
+	if a.cleanup() != nil {
+		log.Fatal("retention cleanup failed")
+	}
+	go func() {
+		for range time.NewTicker(time.Hour).C {
+			if a.cleanup() != nil {
+				log.Print("retention cleanup failed")
+			}
+		}
+	}()
+	s := &http.Server{Addr: env("TELEMETRY_LISTEN", ":8796"), Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	fmt.Println("Gigabyte Grove Open Telemetry " + version + " listening")
+	if e = s.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
+		log.Fatal("listen failed")
+	}
+}

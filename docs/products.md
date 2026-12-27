@@ -1,18 +1,16 @@
-# Proposed product reporting policies
+# Product reporting policies
 
-No product is activated by this document. Basic reporting is intended to be standard where lawful and permitted; product-specific consent and distribution review is pending.
+Initial server release: all registered products are disabled for reporting. Administrator activation is independent of client rollout, consent and distribution review.
 
-| Product | Basic fields | Optional fields |
+| Product | Standard fields | Optional fields |
 | --- | --- | --- |
-| Tapo Local | Standard + HA version | Device count, model quantities |
-| Monita for HA | Standard + HA version | None proposed |
-| Ho-Smart-HA | Standard + HA version | None approved |
-| HA Probulator | Standard + HA version | None approved |
-| HASDR | Standard + HA version | None approved |
-| Other Gigabyte Grove software | Standard | None approved |
+| Tapo Local | Standard + HA version | Device total, model quantities |
+| Monita for HA | Standard + HA version | None |
+| Ho-Smart-HA | Standard + HA version | None |
+| HA Probulator | Standard + HA version | None |
+| HASDR | Standard + HA version | None |
+| Other Gigabyte Grove software | Standard | None |
 
-Standard means product name, version, random installation ID and server UTC last contact. Additional statistics require explicit approval and affirmative user permission.
+Standard: product, version, random installation ID and server UTC last contact. Optional fields require explicit approval and affirmative permission. HA consent for its own analytics does not authorize a separate report to Gigabyte Grove.
 
-Home Assistant's own analytics is opt-in: https://www.home-assistant.io/integrations/analytics/. Gigabyte Grove reporting is separate and must not assume that consent to Home Assistant analytics authorizes reporting to Gigabyte Grove.
-
-Local device control remains independent of reporting. Existing installations receive advance notice before rollout. No production release until the applicable policy is finalized.
+Local device control remains independent of reporting. Existing users should receive advance notice before client rollout. Check the live Products page for server acceptance status.

@@ -1,23 +1,15 @@
-# Proposed privacy and retention policy
+# Privacy and retention
 
-Status: proposal, not a statement of an operating service or a legal compliance certification.
+Open Telemetry collects installation adoption and compatibility statistics. No third-party tracking system is used. The software remains functional even if reporting fails.
 
-Gigabyte Grove intends to operate the reporting service itself for installation adoption and compatibility planning. No third-party analytics providers are planned.
+Basic reporting fields: product, version, random installation ID, and server-generated UTC last contact. HA integrations also supply Home Assistant version. Tapo Local can optionally share total managed devices and aggregate model-number quantities, with separate affirmative permission.
 
-## Data boundaries
+The server additionally retains a cryptographic hash of a random per-installation write token for authentication. It never stores the raw token. Installation IDs are pseudonymous and double as private read capabilities; anyone possessing the full identifier can inspect retained data. Do not share identifiers publicly.
 
-Standard fields: product, version, random installation identifier and server-generated UTC last contact. HA integrations additionally propose Home Assistant version. Optional device statistics are limited to counts and model-number quantities, with separate affirmative permission.
+The application does not persist IP addresses or raw requests; IPs are visible in transit, and operators must separately audit proxy, firewall and infrastructure logs. No personal identity, device address, serial number, device name, entity state, activity, application contents or credentials are included in reports.
 
-Do not collect application contents, user identities, hostnames, device names, network addresses, MAC addresses, serial numbers, credentials, entity states or activity. IP addresses are visible to network infrastructure during transport; application, proxy and infrastructure logging must be configured and verified not to retain reporting IPs or raw request bodies.
+Default retention is 365 days (operator configurable 30–365 days). Basic heartbeat history and inactive installations are deleted according to that window. Optional device data retains only the latest snapshot and is erased when omitted from a subsequent accepted report. Authenticated deletion removes the entire installation and its history. Backup retention is separate and must be configured and disclosed by the operator; restored backups may need deletion requests reapplied before serving.
 
-## Proposed retention
+Users can inspect/export retained reporting data using their installation ID. A separate write credential authorizes deletion. Clients must stop optional reporting immediately after withdrawal. Production consent and distribution policies are product-specific; transparency does not replace legal requirements.
 
-Basic report history: rolling 365 days. Inactive installation records: removal after 365 days without contact. Optional device statistics: latest snapshot only, removed upon receipt of withdrawal or deletion request. Non-identifying aggregates may be retained indefinitely. These periods remain subject to approval and review. Backup expiration and deletion propagation must be documented before launch.
-
-## Access and control
-
-Operators will be able to inspect and export all retained installation data and request deletion. A random ID is visible in the application; private lookup and deletion must use appropriate proof of control, particularly for device inventories. Reporting credentials are separate and must never appear in exports. Public statistics must not expose individual records or rare identifying combinations.
-
-Consent requirements take precedence over the intended standard reporting policy. Optional data is disabled by default. Withdrawal stops optional reporting immediately on the client; server deletion occurs when the request reaches the service. No functionality depends on reporting.
-
-Privacy contact and applicable legal notices must be finalized before production collection. Public repository feedback must not contain private installation records.
+Privacy questions: https://gigabytegrove.com. Do not disclose private installation IDs or write credentials publicly.
