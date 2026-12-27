@@ -1,3 +1,9 @@
+# Open Telemetry 0.1.2
+
+- Present the full registered product portfolio on the homepage and in documentation, with separate coverage of other public Gigabyte Grove projects.
+- Explain the standard reporting policy using specific application and infrastructure examples; show both standard and Home Assistant API payloads.
+- Preserve all existing product registrations, acceptance states, data and API behavior. No reporting-enabled clients are introduced.
+
 # Open Telemetry 0.1.1
 
 - Administrator-selected password through the authenticated dashboard, with current-password confirmation, CSRF protection, salted PBKDF2-SHA256 storage, persistent recovery CLI and authentication throttling.

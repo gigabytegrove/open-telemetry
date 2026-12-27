@@ -17,7 +17,7 @@ Open Telemetry is built on dockeradm using temporary build containers in /root/b
 5. Enable the relevant product and release the client through its normal release channel.
 6. Verify records against the actual outgoing data and repeat per product.
 
-Tapo Local is the proposed first client. Its optional device count and model totals can be used to inform compatibility priorities.
+Rollout is per product, across the registered software portfolio. A Home Assistant integration, a self-hosted application and an infrastructure tool use the same standard installation contract, with only explicitly approved extensions. Tapo Local is the proposed first client, not the exclusive purpose of the service. Subsequent implementations will be evaluated independently for Monita, Calden, RecipeCove, YayMo, Zero1NAS, Zero1Connect, SimpleSCP, NPM Improved, OS Central and the other registered Home Assistant integrations. This is a rollout direction, not a promise that those clients already report or a fixed release schedule.
 
 ## Future work
 

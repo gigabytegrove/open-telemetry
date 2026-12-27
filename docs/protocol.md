@@ -8,14 +8,28 @@ Clients generate a product-prefixed UUIDv4 (lowercase hexadecimal UUID) and an i
 
 POST /api/v1/reports with Content-Type: application/json and Authorization: Bearer TOKEN.
 
+### Standard application example: Monita
+
 ```json
 {
-  "product": "tapo-local",
-  "version": "0.8.5",
-  "installation_id": "TPL-550e8400-e29b-41d4-a716-446655440000",
+  "product": "monita",
+  "version": "1.3.5",
+  "installation_id": "MON-550e8400-e29b-41d4-a716-446655440000"
+}
+```
+
+### Home Assistant integration example: HA Probulator
+
+```json
+{
+  "product": "ha-probulator",
+  "version": "1.0.0",
+  "installation_id": "HAP-550e8400-e29b-41d4-a716-446655440001",
   "home_assistant_version": "2026.12.0"
 }
 ```
+
+These are illustrative payloads, not claims that either example release reports. Consult the [registered product policies](products.md) for exact prefixes and field permissions.
 
 The first accepted report binds the identifier to a hash of the token; subsequent reports require that token. A product must be explicitly enabled by the administrator. HA integrations must supply their HA version; other products must omit it. Product name is the registered slug, version begins with a digit and is at most 64 characters using letters, digits, dot, plus, underscore or hyphen.
 

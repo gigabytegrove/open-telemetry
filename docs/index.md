@@ -15,6 +15,10 @@ A record may not exist if reporting has not been implemented or enabled for that
 
 ## Which products participate?
 
+The registered software spans self-hosted applications (Monita, Calden, RecipeCove and YayMo), system and infrastructure tools (Zero1NAS, Zero1Connect, SimpleSCP, NPM Improved and OS Central), and Home Assistant integrations (Tapo Local, Monita for Home Assistant, Ho-Smart-HA, HA Probulator and HASDR).
+
+For Monita, Calden, RecipeCove or YayMo, the standard report is about the installation, not the contents it manages. For infrastructure tools it is likewise not an inventory of hosts, files or network configuration. Home Assistant integrations include the HA version for compatibility; only Tapo Local has an optional approved device-model aggregate.
+
 The live [software page](https://telemetry.gigabytegrove.net/products) identifies registered products, permitted fields and actual server-side acceptance status. Server acceptance alone does not establish that a current client release reports or that any particular installation has consented. Check the documentation for your installed version.
 
 ## What to expect if reporting fails
