@@ -34,7 +34,22 @@ Do not use this command on v0.1.0: reset support begins in v0.1.1. A rollback to
 
 ## Product management
 
-The administration page displays observed installation counts and active-version distribution. Products can be registered with a unique slug and prefix; new registrations start disabled. Enabling reporting changes API acceptance only and does not alter clients or establish consent. Disable acceptance if a client rollout must be paused. Disabling a product does not itself delete existing records.
+The administration page displays observed installation counts and active-version distribution for every registered product. Public statistics include only explicitly listed products.
+
+- **Public directory:** List or hide a product independently of reporting. Hiding excludes it from public software listings and aggregate statistics. Existing records and authenticated installation-ID lookup remain intact.
+- **Report acceptance:** Enable or disable the API for a product. This does not change clients or establish consent, and disabling does not delete data.
+- **Repository link:** Enter or clear a Gigabyte Grove GitHub repository URL or owner/name in the private admin dashboard.
+- **Manual registration:** Register with a unique slug and prefix, optional repository and HA compatibility flag. New registrations are hidden and disabled.
+
+### Discover and select GitHub repositories
+
+Create a fine-grained GitHub personal access token with Gigabyte Grove as resource owner, the intended repository access, and read-only Metadata permission. Organization approval or SSO authorization may be needed depending on the organization settings. Open /admin/repositories, enter the token and select Discover repositories.
+
+The server sends the token only to GitHub's fixed HTTPS API endpoint to list repositories available to that token, including private repositories. It neither stores the token nor sends it back to the browser. The discovered inventory is held in memory for up to 15 minutes for the import selection; it is not published. The import page displays GitHub visibility for context, not as authorization to list publicly.
+
+Select the repositories that apply to Open Telemetry, review name, slug, prefix and HA status, and import. Existing linked products are skipped; to link an unlinked existing product use its current slug and prefix. New products are hidden and reporting disabled. Imports are transactional and reject conflicting links and identifiers without partially registering the batch. Return to Administration to change public visibility and reporting independently.
+
+During the first catalog upgrade, existing database registrations and report-acceptance settings are retained. Only the small built-in published catalog is listed initially; other existing rows become hidden. Subsequent restarts preserve the administrator's visibility choices.
 
 ## Storage and backup
 

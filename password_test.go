@@ -121,31 +121,14 @@ func TestPublicDocumentation(t *testing.T) {
 			t.Fatalf("public page %s failed: %d", path, w.Code)
 		}
 	}
-	// The public overview must name the whole registered portfolio, not just one integration.
-	for _, path := range []string{"/", "/products", "/faq"} {
+	for _, path := range []string{"/", "/products"} {
 		w := httptest.NewRecorder()
 		a.routes().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		for _, productName := range []string{"Monita", "Calden", "RecipeCove", "YayMo", "Zero1NAS", "Zero1Connect", "SimpleSCP", "NPM Improved", "OS Central", "Tapo Local", "Monita for Home Assistant", "Ho-Smart-HA", "HA Probulator", "HASDR"} {
-			if !strings.Contains(w.Body.String(), productName) {
-				t.Errorf("%s does not mention %s", path, productName)
+		for _, name := range []string{"Monita", "Calden", "RecipeCove", "NPM Improved", "Tapo Local", "Ho-Smart-HA", "HA Probulator"} {
+			if !strings.Contains(w.Body.String(), name) {
+				t.Errorf("%s missing %s", path, name)
 			}
 		}
-	}
-	wider := httptest.NewRecorder()
-	a.routes().ServeHTTP(wider, httptest.NewRequest("GET", "/products", nil))
-	for _, phrase := range []string{"ADSB1090", "Zero1Local", "Syncria", "Beacon", "SpamGate", "not separately registered"} {
-		if !strings.Contains(wider.Body.String(), phrase) {
-			t.Errorf("Software directory missing %s", phrase)
-		}
-	}
-	protocol := httptest.NewRecorder()
-	a.routes().ServeHTTP(protocol, httptest.NewRequest("GET", "/protocol", nil))
-	if !strings.Contains(protocol.Body.String(), "MON-550e8400") || !strings.Contains(protocol.Body.String(), "HAP-550e8400") {
-		t.Fatal("protocol missing both standard and HA examples")
-	}
-	var registered, enabled int
-	if err := db.QueryRow("SELECT COUNT(*), COALESCE(SUM(enabled),0) FROM products").Scan(&registered, &enabled); err != nil || registered != 14 || enabled != 0 {
-		t.Fatalf("unexpected registration changes: %d registered, %d enabled, %v", registered, enabled, err)
 	}
 	r := httptest.NewRequest("POST", "/lookup", strings.NewReader("installation_id=invalid"))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

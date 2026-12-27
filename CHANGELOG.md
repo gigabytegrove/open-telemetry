@@ -1,3 +1,10 @@
+# Open Telemetry 0.1.3
+
+- Separate administrator-controlled public visibility from reporting acceptance; filter public directory, homepage and statistics.
+- Discover organization repositories with a request-only GitHub PAT; select and import hidden, disabled products or link existing registrations.
+- Preserve existing database registrations and reporting settings through a one-time visibility migration.
+- Remove static portfolio listings from public documentation; the live public directory reflects explicit settings.
+
 # Open Telemetry 0.1.2
 
 - Present the full registered product portfolio on the homepage and in documentation, with separate coverage of other public Gigabyte Grove projects.

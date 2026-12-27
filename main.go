@@ -30,7 +30,7 @@ import (
 //go:embed web/* templates/*
 var assets embed.FS
 
-const version = "0.1.2"
+const version = "0.1.3"
 const day = 24 * time.Hour
 
 var slugRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,39}$")
@@ -40,8 +40,9 @@ var versionRE = regexp.MustCompile("^[0-9][0-9A-Za-z.+_-]{0,63}$")
 var modelRE = regexp.MustCompile("^[A-Z0-9][A-Z0-9-]{0,31}$")
 
 type product struct {
-	Slug, Name, Prefix   string
-	HA, Devices, Enabled bool
+	Slug, Name, Prefix           string
+	HA, Devices, Enabled, Listed bool
+	Repository                   string
 }
 type report struct {
 	Product string   `json:"product"`
@@ -80,6 +81,8 @@ type page struct {
 	Public                                        bool
 	Version                                       string
 	Retention                                     int
+	Repositories                                  []repoChoice
+	ImportID                                      string
 }
 type app struct {
 	db           *sql.DB
@@ -95,6 +98,9 @@ type app struct {
 	mu           sync.Mutex
 	budget       int
 	window       time.Time
+	repoMu       sync.Mutex
+	repoImport   importSnapshot
+	githubClient *http.Client
 }
 
 func env(k, d string) string {
@@ -122,11 +128,9 @@ func openDB(path string) (*sql.DB, error) {
 			return nil, e
 		}
 	}
-	for _, p := range []product{{"tapo-local", "Tapo Local", "TPL", true, true, false}, {"monita-ha", "Monita for Home Assistant", "MHA", true, false, false}, {"ho-smart-ha", "Ho-Smart-HA", "HSH", true, false, false}, {"ha-probulator", "HA Probulator", "HAP", true, false, false}, {"hasdr", "HASDR", "SDR", true, false, false}, {"monita", "Monita", "MON", false, false, false}, {"zero1nas", "Zero1NAS", "Z1N", false, false, false}, {"zero1connect", "Zero1Connect", "Z1C", false, false, false}, {"calden", "Calden", "CAL", false, false, false}, {"recipecove", "RecipeCove", "RCP", false, false, false}, {"simplescp", "SimpleSCP", "SCP", false, false, false}, {"npm-improved", "NPM Improved", "NPM", false, false, false}, {"os-central", "OS Central", "OSC", false, false, false}, {"yaymo", "YayMo", "YMO", false, false, false}} {
-		if _, e = db.Exec("INSERT OR IGNORE INTO products VALUES(?,?,?,?,?,?)", p.Slug, p.Name, p.Prefix, p.HA, p.Devices, p.Enabled); e != nil {
-			db.Close()
-			return nil, e
-		}
+	if e = migrateCatalog(db); e != nil {
+		db.Close()
+		return nil, e
 	}
 	return db, nil
 }
@@ -163,13 +167,16 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/reports", a.accept)
 	mux.HandleFunc("DELETE /api/v1/installations", a.remove)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		a.render(w, "index", page{Title: "Your installation. Your records.", Current: "home"})
+		a.renderPublicHome(w, page{Title: "Your installation. Your records.", Current: "home"})
 	})
 	mux.HandleFunc("POST /lookup", a.lookup)
 	mux.HandleFunc("GET /products", a.productsPage)
 	mux.HandleFunc("GET /statistics", a.statsPage)
 	mux.HandleFunc("GET /admin", a.admin)
 	mux.HandleFunc("POST /admin/products", a.adminProduct)
+	mux.HandleFunc("GET /admin/repositories", a.repositoryPage)
+	mux.HandleFunc("POST /admin/repositories/discover", a.discoverRepositories)
+	mux.HandleFunc("POST /admin/repositories/import", a.importRepositories)
 	mux.HandleFunc("GET /admin/password", a.passwordSettings)
 	mux.HandleFunc("POST /admin/password", a.changePassword)
 	for _, name := range []string{"privacy", "faq", "protocol", "transparency"} {
@@ -431,10 +438,15 @@ func (a *app) lookup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.render(w, "index", p)
+	a.renderPublicHome(w, p)
 }
-func (a *app) allProducts() ([]product, error) {
-	rows, e := a.db.Query("SELECT slug,name,prefix,ha,devices,enabled FROM products ORDER BY name")
+func (a *app) allProducts() ([]product, error) { return a.catalogProducts(false) }
+func (a *app) catalogProducts(public bool) ([]product, error) {
+	q := "SELECT slug,name,prefix,ha,devices,enabled,listed,repository FROM products"
+	if public {
+		q += " WHERE listed=1"
+	}
+	rows, e := a.db.Query(q + " ORDER BY name")
 	if e != nil {
 		return nil, e
 	}
@@ -442,7 +454,7 @@ func (a *app) allProducts() ([]product, error) {
 	var ps []product
 	for rows.Next() {
 		var p product
-		if e = rows.Scan(&p.Slug, &p.Name, &p.Prefix, &p.HA, &p.Devices, &p.Enabled); e != nil {
+		if e = rows.Scan(&p.Slug, &p.Name, &p.Prefix, &p.HA, &p.Devices, &p.Enabled, &p.Listed, &p.Repository); e != nil {
 			return nil, e
 		}
 		ps = append(ps, p)
@@ -450,7 +462,7 @@ func (a *app) allProducts() ([]product, error) {
 	return ps, rows.Err()
 }
 func (a *app) productsPage(w http.ResponseWriter, r *http.Request) {
-	p, e := a.allProducts()
+	p, e := a.catalogProducts(true)
 	if e != nil {
 		http.Error(w, "unavailable", 503)
 		return
@@ -460,11 +472,19 @@ func (a *app) productsPage(w http.ResponseWriter, r *http.Request) {
 func (a *app) statistics(p *page, public bool) error {
 	now := time.Now().Unix()
 	var e error
-	e = a.db.QueryRow("SELECT COUNT(*),COALESCE(SUM(last_contact>=?),0),COALESCE(SUM(last_contact>=?),0),COALESCE(SUM(last_contact>=?),0) FROM installs", now-30*86400, now-7*86400, now-86400).Scan(&p.Total, &p.Active, &p.Week, &p.Today)
+	where := ""
+	if public {
+		where = " WHERE product IN (SELECT slug FROM products WHERE listed=1)"
+	}
+	e = a.db.QueryRow("SELECT COUNT(*),COALESCE(SUM(last_contact>=?),0),COALESCE(SUM(last_contact>=?),0),COALESCE(SUM(last_contact>=?),0) FROM installs"+where, now-30*86400, now-7*86400, now-86400).Scan(&p.Total, &p.Active, &p.Week, &p.Today)
 	if e != nil {
 		return e
 	}
-	q := "SELECT product,version,COUNT(*) FROM installs WHERE last_contact>=? GROUP BY product,version"
+	q := "SELECT product,version,COUNT(*) FROM installs WHERE last_contact>=?"
+	if public {
+		q += " AND product IN (SELECT slug FROM products WHERE listed=1)"
+	}
+	q += " GROUP BY product,version"
 	if public {
 		q += " HAVING COUNT(*)>=5"
 	}
@@ -577,9 +597,19 @@ func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var e error
+	var result sql.Result
 	switch r.PostForm.Get("action") {
 	case "enable", "disable":
-		_, e = a.db.Exec("UPDATE products SET enabled=? WHERE slug=?", r.PostForm.Get("action") == "enable", slug)
+		result, e = a.db.Exec("UPDATE products SET enabled=? WHERE slug=?", r.PostForm.Get("action") == "enable", slug)
+	case "hide", "show":
+		result, e = a.db.Exec("UPDATE products SET listed=? WHERE slug=?", r.PostForm.Get("action") == "show", slug)
+	case "repository":
+		repo, valid := normalizeRepository(r.PostForm.Get("repository"))
+		if !valid {
+			http.Error(w, "Use a Gigabyte Grove GitHub repository URL or owner/name.", 400)
+			return
+		}
+		result, e = a.db.Exec("UPDATE products SET repository=? WHERE slug=?", repo, slug)
 	case "register":
 		name := strings.TrimSpace(r.PostForm.Get("name"))
 		prefix := r.PostForm.Get("prefix")
@@ -587,7 +617,12 @@ func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid product details", 400)
 			return
 		}
-		_, e = a.db.Exec("INSERT INTO products VALUES(?,?,?,?,?,0)", slug, name, prefix, r.PostForm.Get("ha") == "on", false)
+		repo, valid := normalizeRepository(r.PostForm.Get("repository"))
+		if !valid {
+			http.Error(w, "Invalid repository.", 400)
+			return
+		}
+		result, e = a.db.Exec("INSERT INTO products(slug,name,prefix,ha,devices,enabled,listed,repository) VALUES(?,?,?,?,?,0,0,?)", slug, name, prefix, r.PostForm.Get("ha") == "on", false, repo)
 	default:
 		http.Error(w, "invalid action", 400)
 		return
@@ -596,7 +631,11 @@ func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "product update failed; check for duplicate slug or prefix", 409)
 		return
 	}
-	http.Redirect(w, r, "/admin", 303)
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		http.Error(w, "Product not found.", 404)
+		return
+	}
+	http.Redirect(w, r, "/admin#product-management", 303)
 }
 func (a *app) cleanup() error {
 	cut := time.Now().Add(-time.Duration(a.retention) * day).Unix()
@@ -648,17 +687,27 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "backup" {
+		// Back up the existing schema before any upgrade migration changes it.
+		db, err := sql.Open("sqlite", filepath.Join(data, "telemetry.db"))
+		if err != nil {
+			log.Fatal("backup failed")
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(1)
+		if _, err = db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+			log.Fatal("backup failed")
+		}
+		if _, err = db.Exec("VACUUM INTO ?", os.Args[2]); err != nil {
+			log.Fatal("backup failed")
+		}
+		return
+	}
 	db, e := openDB(filepath.Join(data, "telemetry.db"))
 	if e != nil {
 		log.Fatal("database initialization failed")
 	}
 	defer db.Close()
-	if len(os.Args) == 3 && os.Args[1] == "backup" {
-		if _, e = db.Exec("VACUUM INTO ?", os.Args[2]); e != nil {
-			log.Fatal("backup failed")
-		}
-		return
-	}
 	pw, e := os.ReadFile(passwordFile)
 	if e != nil {
 		log.Fatal("administrator password file is required")
@@ -684,7 +733,7 @@ func main() {
 			}
 		}
 	}()
-	s := &http.Server{Addr: env("TELEMETRY_LISTEN", ":8796"), Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	s := &http.Server{Addr: env("TELEMETRY_LISTEN", ":8796"), Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
 	fmt.Println("Gigabyte Grove Open Telemetry " + version + " listening")
 	if e = s.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal("listen failed")

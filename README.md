@@ -18,13 +18,9 @@ All of this runs in one Go application with an embedded SQLite database. No data
 
 ## Software portfolio
 
-Open Telemetry is intended to serve the Gigabyte Grove portfolio rather than a single integration. Registered policies currently cover:
+Open Telemetry supports self-hosted applications, infrastructure and system tools, and Home Assistant integrations. The [public software directory](https://telemetry.gigabytegrove.net/products) is generated from administrator-selected public products, not a list of every GitHub repository.
 
-- **Self-hosted applications:** Monita, Calden, RecipeCove and YayMo.
-- **Infrastructure and system tools:** Zero1NAS, Zero1Connect, SimpleSCP, NPM Improved and OS Central.
-- **Home Assistant integrations:** Tapo Local, Monita for Home Assistant, Ho-Smart-HA, HA Probulator and HASDR.
-
-Projects such as ADSB1090, Zero1Local, Zero1Desktop, Syncria, Beacon and SpamGate belong to the broader Gigabyte Grove portfolio; a project or companion application without a registered policy is not currently authorized to submit reports. The [software directory](https://telemetry.gigabytegrove.net/products) distinguishes registered products from other public projects. See [product reporting policies](docs/products.md) for the full list of currently assigned prefixes and field permissions.
+Administrators can discover repositories using a GitHub personal access token, choose which to register, associate existing products with repositories and independently enable reporting or public listing. New manual and imported products are hidden and disabled. GitHub visibility is not a substitute for the administrator's public-listing decision.
 
 ## Information collected
 
@@ -69,7 +65,7 @@ bash /root/builds/open-telemetry/source/deploy/install.sh
 
 The release script runs Go tests and vet, builds Linux AMD64 and ARM64 binaries with checksums, publishes a multi-architecture GHCR image, and creates the corresponding GitHub release. The deployment script preserves the previous container, backs up an existing SQLite database, and verifies the public pages. Existing reporting data and product settings are preserved.
 
-Image: `ghcr.io/gigabytegrove/open-telemetry:0.1.2`. Persistent data: `/data`. Container TCP port: 8796. Run as UID/GID 10001. Use a trusted HTTPS reverse proxy, not direct Internet exposure of the plain HTTP backend.
+Image: `ghcr.io/gigabytegrove/open-telemetry:0.1.3`. Persistent data: `/data`. Container TCP port: 8796. Run as UID/GID 10001. Use a trusted HTTPS reverse proxy, not direct Internet exposure of the plain HTTP backend.
 
 ## Administration
 
