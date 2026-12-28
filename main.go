@@ -31,7 +31,7 @@ import (
 //go:embed web/* templates/*
 var assets embed.FS
 
-const version = "0.1.5"
+const version = "0.1.6"
 const day = 24 * time.Hour
 
 var slugRE = regexp.MustCompile("^[a-z][a-z0-9-]{1,39}$")

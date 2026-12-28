@@ -55,17 +55,45 @@ Read the [reporting protocol](docs/protocol.md) before implementing a client. Us
 
 ## Build and deploy
 
-Gigabyte Grove builds and publishes Open Telemetry on dockeradm, inside temporary build containers. GitHub hosts source and release artifacts; no GitHub Actions workflow is used.
+Open Telemetry uses source-only distribution. GitHub hosts
+the source code. Production images are built locally on
+dockeradm. No application registry publication or GitHub
+release is required.
 
-```bash
-git -C /root/builds/open-telemetry/source pull --ff-only origin main
-bash /root/builds/open-telemetry/source/deploy/release.sh
-bash /root/builds/open-telemetry/source/deploy/install.sh
-```
+The installer requires an approved local image and a security
+qualification record matching the checked-out source commit.
 
-The release script runs Go tests and vet, builds Linux AMD64 and ARM64 binaries with checksums, publishes a multi-architecture GHCR image, and creates the corresponding GitHub release. The deployment script preserves the previous container, backs up an existing SQLite database, and verifies the public pages. Existing reporting data and product settings are preserved.
+The production source checkout is located at
+/root/builds/open-telemetry/source.
 
-Image: `ghcr.io/gigabytegrove/open-telemetry:0.1.3`. Persistent data: `/data`. Container TCP port: 8796. Run as UID/GID 10001. Use a trusted HTTPS reverse proxy, not direct Internet exposure of the plain HTTP backend.
+After qualification, run deploy/install.sh from that checkout.
+
+The installer preserves existing data and administrator
+credentials, creates a consistent database snapshot, and
+retains the previous container for recovery.
+
+Runtime configuration:
+
+- Container TCP port: 8796.
+- Persistent data directory: /data.
+- Runtime UID/GID: 10001:10001.
+- Read-only root filesystem.
+- All Linux capabilities dropped.
+- Privilege escalation disabled.
+- Memory and swap combined: 256 MiB.
+- CPU limit: 1 CPU.
+- Process limit: 128.
+- Open file limit: 4096.
+- Temporary filesystem: 64 MiB, noexec, nosuid, nodev.
+- Container request logging disabled.
+
+Use a trusted HTTPS reverse proxy. Do not expose the plain
+HTTP backend directly to the Internet. Proxy logging policies
+remain the infrastructure operator's responsibility.
+
+Security qualification includes regression tests, race
+detection, static analysis, vulnerability and secret scanning,
+runtime inspection, and backup and rollback testing.
 
 ## Administration
 

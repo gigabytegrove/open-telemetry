@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.6 — Security hardening
+
+- Server-side, single-use authentication challenges.
+- Bounded challenge lifetime and verification attempts.
+- Authentication challenge revocation.
+- Strict JSON and canonical write-token validation.
+- Cross-site mutation protection.
+- Bounded API processing.
+- Session-bound GitHub repository imports.
+- Fixed GitHub API destination and redirect rejection.
+- Ephemeral GitHub credentials.
+- Database capacity limits and storage accounting.
+- Persistent SQLite connection protections.
+- Foreign key enforcement after connection replacement.
+- Dependency remediation for GO-2026-5024.
+- Pinned container builder.
+- Restricted container runtime.
+- Qualification-gated local deployment.
+- Database-aware rollback.
+- No additional telemetry collection.
+
+
 ## 0.1.5 — Administration workspace refinement
 
 - Corrected administrator header, sidebar and content alignment.
