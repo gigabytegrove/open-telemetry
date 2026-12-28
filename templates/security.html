@@ -1,0 +1,96 @@
+{{define "security"}}{{template "head" .}}
+<h1>Administrator security</h1>
+<p class="lead">Manage authentication, recovery access and active sessions.</p>
+
+{{if .Notice}}
+<div class="notice success" role="status">{{.Notice}}</div>
+{{end}}
+
+{{if .RecoveryCodes}}
+<section class="section">
+    <h2>Save your recovery codes</h2>
+    <p>Each code can be used once instead of an authenticator code.
+    These codes will not be displayed again.</p>
+    <div class="recovery-codes">
+        {{range .RecoveryCodes}}<code>{{.}}</code>{{end}}
+    </div>
+    <p>Store these codes in a secure password manager or offline location.</p>
+    <a class="button-link" href="/admin/login">Continue to sign in</a>
+</section>
+{{else}}
+
+<div class="settings-layout">
+<section>
+    <h2>Two-factor authentication</h2>
+    {{if .TOTPEnabled}}
+    <p class="status-on">Enabled</p>
+    <p>{{.RecoveryRemaining}} unused recovery codes remain.</p>
+    <form class="settings-form" method="post" action="/admin/security">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="disable-password">Current password</label>
+        <input id="disable-password" name="password" type="password"
+               required autocomplete="current-password">
+        <label for="disable-code">Authenticator or recovery code</label>
+        <input id="disable-code" name="code" required
+               autocomplete="one-time-code" maxlength="32">
+        <button class="secondary" name="action" value="disable">
+            Disable two-factor authentication
+        </button>
+    </form>
+    {{else if .TOTPSecret}}
+    <p>Add a time-based account to your authenticator using this setup key.</p>
+    <dl class="totp-details">
+        <dt>Account</dt><dd>Gigabyte Grove Open Telemetry: admin</dd>
+        <dt>Setup key</dt><dd><code>{{.TOTPSecret}}</code></dd>
+        <dt>Algorithm</dt><dd>SHA-1</dd>
+        <dt>Digits</dt><dd>6</dd>
+        <dt>Period</dt><dd>30 seconds</dd>
+    </dl>
+    <details>
+        <summary>Authenticator configuration URI</summary>
+        <textarea readonly rows="4" aria-label="Authenticator configuration URI">{{.TOTPURI}}</textarea>
+    </details>
+    <form class="settings-form" method="post" action="/admin/security">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="enable-password">Current password</label>
+        <input id="enable-password" name="password" type="password"
+               required autocomplete="current-password">
+        <label for="enable-code">Six-digit authenticator code</label>
+        <input id="enable-code" name="code" required
+               inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               autocomplete="one-time-code">
+        <button name="action" value="enable">Verify and enable</button>
+    </form>
+    {{else}}
+    <p class="status-off">Disabled</p>
+    <p>Require an authenticator code in addition to your password.</p>
+    <form class="settings-form" method="post" action="/admin/security">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="setup-password">Current password</label>
+        <input id="setup-password" name="password" type="password"
+               required autocomplete="current-password">
+        <button name="action" value="begin">Set up authenticator</button>
+    </form>
+    {{end}}
+</section>
+<aside class="settings-help">
+    <h2>Account access</h2>
+    <p><a href="/admin/password">Change administrator password</a></p>
+    <h3>Session policy</h3>
+    <p>Sessions expire after 30 minutes of inactivity or 12 hours total.
+    Restarting the service also revokes sessions.</p>
+    <h3>Revoke all sessions</h3>
+    <p>Sign out every browser, including this one.</p>
+    <form class="settings-form" method="post" action="/admin/security">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="revoke-password">Current password</label>
+        <input id="revoke-password" name="password" type="password"
+               required autocomplete="current-password">
+        <button class="secondary" name="action" value="revoke">
+            Sign out all sessions
+        </button>
+    </form>
+</aside>
+</div>
+{{end}}
+{{template "foot" .}}{{end}}

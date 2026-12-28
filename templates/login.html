@@ -16,6 +16,10 @@
         <label for="password">Password</label>
         <input id="password" name="password" type="password"
                autocomplete="current-password" required maxlength="256">
+        <label for="login-code">Authenticator or recovery code</label>
+        <input id="login-code" name="code" autocomplete="one-time-code"
+               maxlength="32">
+        <p class="field-note">Leave blank if two-factor authentication is not enabled.</p>
         <button type="submit">Sign in</button>
     </form>
     <p><a href="/">Return to the transparency portal</a></p>

@@ -162,6 +162,18 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	valid, err := a.verifySecondFactor(r.PostForm.Get("code"))
+	if err != nil {
+		http.Error(w, "Authentication unavailable.", 503)
+		return
+	}
+	if !valid {
+		a.authFailures++
+		p.Error = "Incorrect authenticator or recovery code."
+		a.render(w, "login", p)
+		return
+	}
+
 	if a.password.salt == nil && a.passwordFile != "" {
 		credential, err := writeAdminCredential(a.passwordFile, password)
 		if err != nil {

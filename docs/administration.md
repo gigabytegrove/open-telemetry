@@ -67,3 +67,32 @@ The deployment script backs up the existing database and retains the prior conta
 - Keep public statistics disabled unless intentionally enabled.
 - Audit reverse proxy and infrastructure logs before accepting production reports.
 - Verify backup permissions and retention.
+
+## Native administrator security
+
+Administration uses a native sign-in form at `/admin/login`.
+The existing administrator username remains `admin`.
+
+Optional time-based two-factor authentication is configured at
+`/admin/security`. Authenticator setup uses a 160-bit random key,
+six-digit codes and a 30-second period. Recovery codes are single-use
+and stored as SHA-256 hashes.
+
+Enabling or disabling two-factor authentication revokes all existing
+administrator sessions. Changing the administrator password also
+revokes existing sessions.
+
+Use HTTPS for administrator access. Secure cookies are enabled by
+default. Do not disable secure cookies on an Internet-facing service.
+
+Authenticator secrets are stored in the protected application database.
+Protect database backups with the same access controls as live data.
+
+If both the authenticator and recovery codes are lost, a trusted host
+operator can reset two-factor authentication using:
+
+    docker exec open-telemetry /open-telemetry reset-admin-totp
+    docker restart open-telemetry
+
+This operation does not reset the administrator password or remove
+telemetry records.

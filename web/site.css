@@ -58,3 +58,28 @@ nav a{font-weight:600;font-size:14px}main{padding-top:48px}.hero{padding:34px 0 
         margin: 24px auto 40px;
     }
 }
+
+/* Administrator two-factor authentication */
+.recovery-codes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin: 24px 0;
+}
+.recovery-codes code {
+    display: block;
+    padding: 12px;
+    font-size: 1rem;
+    user-select: all;
+}
+.totp-details dt {
+    margin-top: 12px;
+    font-weight: 600;
+}
+.totp-details dd {
+    margin: 4px 0 12px;
+    overflow-wrap: anywhere;
+}
+.totp-details code {
+    user-select: all;
+}

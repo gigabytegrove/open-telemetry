@@ -72,6 +72,11 @@ type stat struct {
 	Count            int
 }
 type page struct {
+	TOTPEnabled                                   bool
+	TOTPSecret                                    string
+	TOTPURI                                       string
+	RecoveryCodes                                 []string
+	RecoveryRemaining                             int
 	Title, Current, Error, Notice, ID, JSON, CSRF string
 	Products                                      []product
 	View                                          *view
@@ -134,6 +139,10 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, e
 	}
+	if e = migrateTOTP(db); e != nil {
+		db.Close()
+		return nil, e
+	}
 	return db, nil
 }
 func newApp(db *sql.DB, password string, retention int, public bool) (*app, error) {
@@ -178,6 +187,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /admin/login", a.loginPage)
 	mux.HandleFunc("POST /admin/login", a.login)
 	mux.HandleFunc("POST /admin/logout", a.logout)
+	mux.HandleFunc("GET /admin/security", a.securityPage)
+	mux.HandleFunc("POST /admin/security", a.securityAction)
 	mux.HandleFunc("POST /admin/products", a.adminProduct)
 	mux.HandleFunc("GET /admin/repositories", a.repositoryPage)
 	mux.HandleFunc("POST /admin/repositories/discover", a.discoverRepositories)
@@ -709,6 +720,13 @@ func main() {
 		log.Fatal("database initialization failed")
 	}
 	defer db.Close()
+	if len(os.Args) == 2 && os.Args[1] == "reset-admin-totp" {
+		if e := resetTOTP(db); e != nil {
+			log.Fatal("two-factor reset failed")
+		}
+		fmt.Println("Two-factor authentication reset. Restart the service before signing in.")
+		return
+	}
 	pw, e := os.ReadFile(passwordFile)
 	if e != nil {
 		log.Fatal("administrator password file is required")
