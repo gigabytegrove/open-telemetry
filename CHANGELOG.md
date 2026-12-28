@@ -1,3 +1,42 @@
+# Changelog
+
+## 0.1.4 — Administrator security and management
+
+### Administrator authentication
+
+- Replaced HTTP Basic Authentication with a native sign-in interface.
+- Preserved existing administrator credentials and password management.
+- Added revocable administrator sessions and session-specific CSRF protection.
+- Added optional time-based two-factor authentication.
+- Added ten single-use recovery codes and host-side authenticator recovery.
+- Added administrator session revocation and automatic session expiration.
+
+### Administration workspace
+
+- Added dedicated administrator navigation, separate from the public portal.
+- Added individual pages for the software registry, manual registration,
+  GitHub repository discovery, installation statistics, device statistics,
+  administrator security and password management.
+- Preserved independent public visibility and report acceptance controls.
+- Preserved GitHub PAT-based repository discovery and selective registration.
+- Improved responsive layouts, keyboard focus and management organization.
+
+### Compatibility and privacy
+
+- Existing installation identifiers and telemetry API remain compatible.
+- Existing telemetry records and product registry are preserved.
+- Private software remains excluded from public listings and statistics.
+- No additional telemetry fields or external authentication services.
+- Existing single-container deployment architecture is retained.
+
+### Qualification
+
+- Automated authentication, session and CSRF tests.
+- Authenticator verification and replay protection tests.
+- Single-use recovery code tests.
+- Authenticated and unauthenticated administration route tests.
+- Go test, Go vet and container compilation qualification.
+
 # Open Telemetry 0.1.3
 
 - Separate administrator-controlled public visibility from reporting acceptance; filter public directory, homepage and statistics.
