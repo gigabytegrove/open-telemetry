@@ -90,24 +90,25 @@ type page struct {
 	ImportID                                      string
 }
 type app struct {
-	db           *sql.DB
-	tmpl         *template.Template
-	password     adminCredential
-	passwordFile string
-	passwordMu   sync.Mutex
-	sessionMu    sync.Mutex
-	sessions     map[[32]byte]adminSession
-	authFailures int
-	authWindow   time.Time
-	csrf         string
-	retention    int
-	public       bool
-	mu           sync.Mutex
-	budget       int
-	window       time.Time
-	repoMu       sync.Mutex
-	repoImport   importSnapshot
-	githubClient *http.Client
+	db              *sql.DB
+	tmpl            *template.Template
+	password        adminCredential
+	passwordFile    string
+	passwordMu      sync.Mutex
+	sessionMu       sync.Mutex
+	sessions        map[[32]byte]adminSession
+	loginChallenges map[[32]byte]loginChallenge
+	authFailures    int
+	authWindow      time.Time
+	csrf            string
+	retention       int
+	public          bool
+	mu              sync.Mutex
+	budget          int
+	window          time.Time
+	repoMu          sync.Mutex
+	repoImport      importSnapshot
+	githubClient    *http.Client
 }
 
 func env(k, d string) string {

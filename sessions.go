@@ -1,12 +1,8 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
-	"encoding/binary"
 	"net/http"
 	"os"
 	"strings"
@@ -16,41 +12,63 @@ import (
 const adminCookie = "ggot_session"
 const challengeCookie = "ggot_challenge"
 const challengeLifetime = 5 * time.Minute
+const maximumChallenges = 64
+const maximumChallengeFailures = 5
 
-// A process-local key invalidates unfinished challenges on restart.
-var challengeKey = func() [32]byte {
-	var key [32]byte
-	if _, err := rand.Read(key[:]); err != nil {
-		panic(err)
-	}
-	return key
-}()
-
-func (a *app) challengeMAC(payload []byte, nonce string) []byte {
-	mac := hmac.New(sha256.New, challengeKey[:])
-	mac.Write(payload)
-	mac.Write([]byte(nonce))
-	mac.Write(a.password.hash[:])
-	mac.Write(a.password.salt)
-	return mac.Sum(nil)
+type loginChallenge struct {
+	NonceHash [32]byte
+	Expires   time.Time
+	Failures  int
 }
 
-func (a *app) issueChallenge(w http.ResponseWriter, r *http.Request, nonce string) {
-	payload := make([]byte, 40)
-	binary.BigEndian.PutUint64(payload[:8], uint64(time.Now().Add(challengeLifetime).Unix()))
-	if _, err := rand.Read(payload[8:]); err != nil {
-		panic(err)
+// All challenge state is protected by sessionMu.
+// Raw challenge tokens are never retained by the server.
+func (a *app) issueChallenge(
+	w http.ResponseWriter,
+	r *http.Request,
+	nonce string,
+) bool {
+	token := secret()
+	key := sha256.Sum256([]byte(token))
+	nonceHash := sha256.Sum256([]byte(nonce))
+	now := time.Now()
+
+	a.sessionMu.Lock()
+
+	if a.loginChallenges == nil {
+		a.loginChallenges = make(map[[32]byte]loginChallenge)
 	}
-	token := append(payload, a.challengeMAC(payload, nonce)...)
+
+	for k, challenge := range a.loginChallenges {
+		if !now.Before(challenge.Expires) ||
+			challenge.NonceHash == nonceHash {
+			delete(a.loginChallenges, k)
+		}
+	}
+
+	if len(a.loginChallenges) >= maximumChallenges {
+		a.sessionMu.Unlock()
+		return false
+	}
+
+	a.loginChallenges[key] = loginChallenge{
+		NonceHash: nonceHash,
+		Expires:   now.Add(challengeLifetime),
+	}
+
+	a.sessionMu.Unlock()
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     challengeCookie,
-		Value:    base64.RawURLEncoding.EncodeToString(token),
+		Value:    token,
 		Path:     "/admin/login",
 		HttpOnly: true,
 		Secure:   secureAdminCookie(r),
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   int(challengeLifetime.Seconds()),
 	})
+
+	return true
 }
 
 func clearChallenge(w http.ResponseWriter, r *http.Request) {
@@ -64,20 +82,119 @@ func clearChallenge(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *app) validChallenge(r *http.Request, nonce string) bool {
+func challengeDigest(r *http.Request) ([32]byte, bool) {
 	cookie, err := r.Cookie(challengeCookie)
-	if err != nil || len(cookie.Value) != 96 {
+
+	if err != nil || len(cookie.Value) != 43 {
+		return [32]byte{}, false
+	}
+
+	return sha256.Sum256([]byte(cookie.Value)), true
+}
+
+func (a *app) validChallenge(
+	r *http.Request,
+	nonce string,
+) bool {
+	key, ok := challengeDigest(r)
+	if !ok {
 		return false
 	}
-	token, err := base64.RawURLEncoding.DecodeString(cookie.Value)
-	if err != nil || len(token) != 72 {
+
+	nonceHash := sha256.Sum256([]byte(nonce))
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+
+	challenge, ok := a.loginChallenges[key]
+	if !ok {
 		return false
 	}
-	expiry := binary.BigEndian.Uint64(token[:8])
-	if expiry <= uint64(time.Now().Unix()) {
+
+	if !time.Now().Before(challenge.Expires) ||
+		challenge.Failures >= maximumChallengeFailures {
+		delete(a.loginChallenges, key)
 		return false
 	}
-	return hmac.Equal(token[40:], a.challengeMAC(token[:40], nonce))
+
+	return subtle.ConstantTimeCompare(
+		challenge.NonceHash[:],
+		nonceHash[:],
+	) == 1
+}
+
+func (a *app) revokeChallenge(r *http.Request) {
+	key, ok := challengeDigest(r)
+	if !ok {
+		return
+	}
+
+	a.sessionMu.Lock()
+	delete(a.loginChallenges, key)
+	a.sessionMu.Unlock()
+}
+
+func (a *app) failChallenge(r *http.Request) bool {
+	key, ok := challengeDigest(r)
+	if !ok {
+		return false
+	}
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+
+	challenge, ok := a.loginChallenges[key]
+	if !ok {
+		return false
+	}
+
+	challenge.Failures++
+
+	if challenge.Failures >= maximumChallengeFailures ||
+		!time.Now().Before(challenge.Expires) {
+		delete(a.loginChallenges, key)
+		return false
+	}
+
+	a.loginChallenges[key] = challenge
+	return true
+}
+
+// Atomically consumes a successfully verified challenge.
+func (a *app) consumeChallenge(
+	r *http.Request,
+	nonce string,
+) bool {
+	key, ok := challengeDigest(r)
+	if !ok {
+		return false
+	}
+
+	nonceHash := sha256.Sum256([]byte(nonce))
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+
+	challenge, ok := a.loginChallenges[key]
+	if !ok {
+		return false
+	}
+
+	if !time.Now().Before(challenge.Expires) ||
+		challenge.Failures >= maximumChallengeFailures {
+		delete(a.loginChallenges, key)
+		return false
+	}
+
+	if subtle.ConstantTimeCompare(
+		challenge.NonceHash[:],
+		nonceHash[:],
+	) != 1 {
+		return false
+	}
+
+	delete(a.loginChallenges, key)
+	return true
 }
 
 const sessionLifetime = 12 * time.Hour
@@ -156,6 +273,7 @@ func (a *app) revokeSessions() {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
 	clear(a.sessions)
+	clear(a.loginChallenges)
 }
 
 func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +282,7 @@ func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	a.revokeChallenge(r)
 	clearChallenge(w, r)
 	nonce := secret()
 
@@ -228,14 +347,14 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 
 	secondStage := r.PostForm.Get("stage") == "challenge"
 
-	var enabled int
-	if err := a.db.QueryRow("SELECT COUNT(*) FROM admin_totp").Scan(&enabled); err != nil {
+	enabled, err := a.totpEnabled()
+	if err != nil {
 		http.Error(w, "Authentication unavailable.", 503)
 		return
 	}
 
 	if secondStage {
-		if enabled == 0 || !a.validChallenge(r, nonce.Value) {
+		if !enabled || !a.validChallenge(r, nonce.Value) {
 			clearChallenge(w, r)
 			p.Error = "Sign-in challenge expired. Enter your password again."
 			a.render(w, "login", p)
@@ -249,13 +368,28 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		}
 		if !valid {
 			a.authFailures++
-			p.TOTPEnabled = true
-			p.Error = "Incorrect authenticator or recovery code."
+
+			if a.failChallenge(r) {
+				p.TOTPEnabled = true
+				p.Error = "Incorrect authenticator or recovery code."
+			} else {
+				clearChallenge(w, r)
+				p.Error = "Sign-in challenge expired. Enter your password again."
+			}
+
 			a.render(w, "login", p)
 			return
 		}
+
+		if !a.consumeChallenge(r, nonce.Value) {
+			clearChallenge(w, r)
+			http.Error(w, "Sign-in challenge expired.", 403)
+			return
+		}
+
 		clearChallenge(w, r)
 	} else {
+		a.revokeChallenge(r)
 		clearChallenge(w, r)
 
 		if username != "admin" || !a.password.verify(password) {
@@ -274,8 +408,12 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 			a.password = credential
 		}
 
-		if enabled != 0 {
-			a.issueChallenge(w, r, nonce.Value)
+		if enabled {
+			if !a.issueChallenge(w, r, nonce.Value) {
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "Authentication temporarily unavailable.", 503)
+				return
+			}
 			p.TOTPEnabled = true
 			a.render(w, "login", p)
 			return
