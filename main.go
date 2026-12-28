@@ -206,7 +206,7 @@ func (a *app) routes() http.Handler {
 		})
 	}
 	web, _ := fs.Sub(assets, "web")
-	for _, name := range []string{"site.css", "logo.svg", "favicon.png"} {
+	for _, name := range []string{"site.css", "workspace.js", "logo.svg", "favicon.png"} {
 		name := name
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, web, name) })
 	}
@@ -226,7 +226,7 @@ func (a *app) routes() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		w.Header().Set("Cache-Control", "no-store")
 		if strings.HasPrefix(r.URL.Path, "/admin") || r.URL.Path == "/lookup" || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow")

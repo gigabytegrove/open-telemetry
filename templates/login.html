@@ -1,27 +1,41 @@
 {{define "login"}}{{template "head" .}}
 <section class="admin-login">
     <div class="login-heading">
-        <img src="/logo.svg" alt="Gigabyte Grove" width="180">
+        {{if .TOTPEnabled}}
+        <h1>Verify your identity</h1>
+        <p>Enter the code from your authenticator or use a recovery code.</p>
+        {{else}}
         <h1>Administrator sign in</h1>
-        <p>Manage Open Telemetry reporting and software registrations.</p>
+        <p>Manage installation reporting and software registrations.</p>
+        {{end}}
     </div>
+
     <form action="/admin/login" method="post" class="settings-form">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
+
         {{if .Error}}
         <div class="notice error" role="alert">{{.Error}}</div>
         {{end}}
+
+        {{if .TOTPEnabled}}
+        <input type="hidden" name="stage" value="challenge">
+        <label for="login-code">Authenticator or recovery code</label>
+        <input id="login-code" name="code"
+               autocomplete="one-time-code"
+               maxlength="32" required autofocus>
+        <button type="submit">Verify and sign in</button>
+        <a class="login-back" href="/admin/login">Back to sign in</a>
+        {{else}}
         <label for="username">Username</label>
         <input id="username" name="username" value="admin"
                autocomplete="username" required maxlength="80">
         <label for="password">Password</label>
         <input id="password" name="password" type="password"
                autocomplete="current-password" required maxlength="256">
-        <label for="login-code">Authenticator or recovery code</label>
-        <input id="login-code" name="code" autocomplete="one-time-code"
-               maxlength="32">
-        <p class="field-note">Leave blank if two-factor authentication is not enabled.</p>
         <button type="submit">Sign in</button>
+        {{end}}
     </form>
+
     <p><a href="/">Return to the transparency portal</a></p>
 </section>
 {{template "foot" .}}{{end}}

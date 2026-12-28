@@ -5,6 +5,7 @@
 <title>{{.Title}} | Gigabyte Grove Open Telemetry</title>
 <meta name="description" content="Understand installation reporting for Gigabyte Grove software, inspect retained records, and read the reporting protocol.">
 <link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/site.css">
+<script src="/workspace.js" defer></script>
 </head>
 <body{{if or (eq .Current "admin") (eq .Current "admin-products") (eq .Current "admin-register") (eq .Current "admin-statistics") (eq .Current "admin-devices") (eq .Current "admin-repositories") (eq .Current "admin-security") (eq .Current "admin-password")}} class="admin-shell"{{else if eq .Current "login"}} class="login-shell"{{end}}><a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><div class="nav-inner">

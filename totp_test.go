@@ -94,6 +94,7 @@ func TestTOTPGatesNativeLogin(t *testing.T) {
 	defer db.Close()
 
 	password := "test-bootstrap-password-123456789"
+
 	a, err := newApp(db, password, 365, false)
 	if err != nil {
 		t.Fatal(err)
@@ -112,56 +113,166 @@ func TestTOTPGatesNativeLogin(t *testing.T) {
 	}
 
 	h := a.routes()
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/admin/login", nil))
 
-	var nonce *http.Cookie
-	for _, c := range w.Result().Cookies() {
-		if c.Name == "ggot_login" {
-			nonce = c
+	getNonce := func() *http.Cookie {
+		t.Helper()
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/admin/login", nil))
+
+		if w.Code != 200 {
+			t.Fatalf("login page returned %d", w.Code)
 		}
-	}
-	if nonce == nil {
+
+		if strings.Contains(w.Body.String(), `name="code"`) {
+			t.Fatal("initial login exposed authenticator field")
+		}
+
+		for _, c := range w.Result().Cookies() {
+			if c.Name == "ggot_login" && c.Value != "" {
+				return c
+			}
+		}
+
 		t.Fatal("missing login nonce")
+		return nil
 	}
 
-	post := func(code string) *httptest.ResponseRecorder {
-		form := url.Values{
-			"username": {"admin"},
-			"password": {password},
-			"csrf":     {nonce.Value},
-			"code":     {code},
-		}
+	post := func(
+		form url.Values,
+		cookies ...*http.Cookie,
+	) *httptest.ResponseRecorder {
+		t.Helper()
+
 		r := httptest.NewRequest(
-			"POST", "/admin/login",
+			"POST",
+			"/admin/login",
 			strings.NewReader(form.Encode()),
 		)
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.AddCookie(nonce)
+
+		r.Header.Set(
+			"Content-Type",
+			"application/x-www-form-urlencoded",
+		)
+
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w
 	}
 
-	w = post("")
-	for _, c := range w.Result().Cookies() {
-		if c.Name == adminCookie && c.Value != "" {
-			t.Fatal("password-only authentication bypassed TOTP")
+	assertNoSession := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+
+		for _, c := range w.Result().Cookies() {
+			if c.Name == adminCookie && c.Value != "" {
+				t.Fatal("unauthorized session issued")
+			}
 		}
 	}
 
-	w = post(totpCode(secret, time.Now().Unix()/30))
+	begin := func(nonce *http.Cookie) *http.Cookie {
+		t.Helper()
+
+		w := post(url.Values{
+			"username": {"admin"},
+			"password": {password},
+			"csrf":     {nonce.Value},
+		}, nonce)
+
+		assertNoSession(w)
+
+		if w.Code != 200 ||
+			!strings.Contains(w.Body.String(), `name="code"`) ||
+			strings.Contains(w.Body.String(), `name="password"`) {
+			t.Fatalf("expected separate authenticator challenge: %d", w.Code)
+		}
+
+		for _, c := range w.Result().Cookies() {
+			if c.Name == challengeCookie &&
+				c.Value != "" &&
+				c.MaxAge > 0 {
+
+				if !c.HttpOnly ||
+					!c.Secure ||
+					c.SameSite != http.SameSiteStrictMode {
+					t.Fatal("insecure challenge cookie")
+				}
+
+				return c
+			}
+		}
+
+		t.Fatal("missing authenticator challenge cookie")
+		return nil
+	}
+
+	nonce := getNonce()
+	challenge := begin(nonce)
+
+	code := totpCode(secret, time.Now().Unix()/30)
+
+	form := url.Values{
+		"stage": {"challenge"},
+		"csrf":  {nonce.Value},
+		"code":  {code},
+	}
+
+	// A valid code without the password-stage challenge must fail.
+	w := post(form, nonce)
+
+	assertNoSession(w)
+
+	if w.Code == 303 {
+		t.Fatal("challenge bypass accepted")
+	}
+
+	// Complete the actual two-stage login.
+	w = post(form, nonce, challenge)
+
 	if w.Code != 303 {
 		t.Fatalf("valid two-factor login failed: %d", w.Code)
 	}
 
-	found := false
+	var sessionCookie *http.Cookie
+
 	for _, c := range w.Result().Cookies() {
 		if c.Name == adminCookie && c.Value != "" {
-			found = true
+			sessionCookie = c
 		}
 	}
-	if !found {
+
+	if sessionCookie == nil {
 		t.Fatal("two-factor login did not issue session")
+	}
+
+	// Verify the resulting session can access administration.
+	r := httptest.NewRequest("GET", "/admin", nil)
+	r.AddCookie(sessionCookie)
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+
+	if w.Code != 200 {
+		t.Fatalf("authenticated administration returned %d", w.Code)
+	}
+
+	// A fresh password-stage challenge must not permit TOTP replay.
+	nonce = getNonce()
+	challenge = begin(nonce)
+
+	w = post(url.Values{
+		"stage": {"challenge"},
+		"csrf":  {nonce.Value},
+		"code":  {code},
+	}, nonce, challenge)
+
+	assertNoSession(w)
+
+	if w.Code == 303 {
+		t.Fatal("reused authenticator code accepted")
 	}
 }

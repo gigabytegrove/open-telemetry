@@ -1,8 +1,12 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/binary"
 	"net/http"
 	"os"
 	"strings"
@@ -10,6 +14,72 @@ import (
 )
 
 const adminCookie = "ggot_session"
+const challengeCookie = "ggot_challenge"
+const challengeLifetime = 5 * time.Minute
+
+// A process-local key invalidates unfinished challenges on restart.
+var challengeKey = func() [32]byte {
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		panic(err)
+	}
+	return key
+}()
+
+func (a *app) challengeMAC(payload []byte, nonce string) []byte {
+	mac := hmac.New(sha256.New, challengeKey[:])
+	mac.Write(payload)
+	mac.Write([]byte(nonce))
+	mac.Write(a.password.hash[:])
+	mac.Write(a.password.salt)
+	return mac.Sum(nil)
+}
+
+func (a *app) issueChallenge(w http.ResponseWriter, r *http.Request, nonce string) {
+	payload := make([]byte, 40)
+	binary.BigEndian.PutUint64(payload[:8], uint64(time.Now().Add(challengeLifetime).Unix()))
+	if _, err := rand.Read(payload[8:]); err != nil {
+		panic(err)
+	}
+	token := append(payload, a.challengeMAC(payload, nonce)...)
+	http.SetCookie(w, &http.Cookie{
+		Name:     challengeCookie,
+		Value:    base64.RawURLEncoding.EncodeToString(token),
+		Path:     "/admin/login",
+		HttpOnly: true,
+		Secure:   secureAdminCookie(r),
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(challengeLifetime.Seconds()),
+	})
+}
+
+func clearChallenge(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     challengeCookie,
+		Path:     "/admin/login",
+		HttpOnly: true,
+		Secure:   secureAdminCookie(r),
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+	})
+}
+
+func (a *app) validChallenge(r *http.Request, nonce string) bool {
+	cookie, err := r.Cookie(challengeCookie)
+	if err != nil || len(cookie.Value) != 96 {
+		return false
+	}
+	token, err := base64.RawURLEncoding.DecodeString(cookie.Value)
+	if err != nil || len(token) != 72 {
+		return false
+	}
+	expiry := binary.BigEndian.Uint64(token[:8])
+	if expiry <= uint64(time.Now().Unix()) {
+		return false
+	}
+	return hmac.Equal(token[40:], a.challengeMAC(token[:40], nonce))
+}
+
 const sessionLifetime = 12 * time.Hour
 const sessionIdle = 30 * time.Minute
 const maximumSessions = 64
@@ -94,6 +164,7 @@ func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	clearChallenge(w, r)
 	nonce := secret()
 
 	http.SetCookie(w, &http.Cookie{
@@ -155,32 +226,60 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if username != "admin" || !a.password.verify(password) {
-		a.authFailures++
-		p.Error = "Incorrect username or password."
-		a.render(w, "login", p)
-		return
-	}
+	secondStage := r.PostForm.Get("stage") == "challenge"
 
-	valid, err := a.verifySecondFactor(r.PostForm.Get("code"))
-	if err != nil {
+	var enabled int
+	if err := a.db.QueryRow("SELECT COUNT(*) FROM admin_totp").Scan(&enabled); err != nil {
 		http.Error(w, "Authentication unavailable.", 503)
 		return
 	}
-	if !valid {
-		a.authFailures++
-		p.Error = "Incorrect authenticator or recovery code."
-		a.render(w, "login", p)
-		return
-	}
 
-	if a.password.salt == nil && a.passwordFile != "" {
-		credential, err := writeAdminCredential(a.passwordFile, password)
-		if err != nil {
-			http.Error(w, "Unable to migrate administrator credential.", 503)
+	if secondStage {
+		if enabled == 0 || !a.validChallenge(r, nonce.Value) {
+			clearChallenge(w, r)
+			p.Error = "Sign-in challenge expired. Enter your password again."
+			a.render(w, "login", p)
 			return
 		}
-		a.password = credential
+
+		valid, err := a.verifySecondFactor(r.PostForm.Get("code"))
+		if err != nil {
+			http.Error(w, "Authentication unavailable.", 503)
+			return
+		}
+		if !valid {
+			a.authFailures++
+			p.TOTPEnabled = true
+			p.Error = "Incorrect authenticator or recovery code."
+			a.render(w, "login", p)
+			return
+		}
+		clearChallenge(w, r)
+	} else {
+		clearChallenge(w, r)
+
+		if username != "admin" || !a.password.verify(password) {
+			a.authFailures++
+			p.Error = "Incorrect username or password."
+			a.render(w, "login", p)
+			return
+		}
+
+		if a.password.salt == nil && a.passwordFile != "" {
+			credential, err := writeAdminCredential(a.passwordFile, password)
+			if err != nil {
+				http.Error(w, "Unable to migrate administrator credential.", 503)
+				return
+			}
+			a.password = credential
+		}
+
+		if enabled != 0 {
+			a.issueChallenge(w, r, nonce.Value)
+			p.TOTPEnabled = true
+			a.render(w, "login", p)
+			return
+		}
 	}
 
 	a.authFailures = 0
