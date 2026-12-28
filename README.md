@@ -120,3 +120,9 @@ If credentials are lost, follow the [administrator recovery procedure](docs/admi
 - [Release history](CHANGELOG.md)
 
 The official Gigabyte Grove logo and favicon are bundled locally. The portal loads no remote fonts, image requests or analytics scripts.
+
+## Join the Gigabyte Grove Community
+
+[![Join the Gigabyte Grove Discord](https://img.shields.io/badge/Discord-Join%20Our%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/6Nvbc5cjtj)
+
+Join our [official Discord community](https://discord.gg/6Nvbc5cjtj) to get faster help, connect with other users and developers, suggest features, test upcoming releases, and contribute to the development and continued support of this project.
