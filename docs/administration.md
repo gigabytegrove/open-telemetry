@@ -115,3 +115,21 @@ the public transparency portal.
 
 All management routes require an authenticated administrator session.
 Public visibility and report acceptance remain independent controls.
+
+
+### Two-stage administrator sign-in
+
+Enter the administrator username and password on the initial sign-in
+screen. If two-factor authentication is disabled, a successful password
+verification establishes the administrator session immediately.
+
+If two-factor authentication is enabled, successful password verification
+opens a separate authenticator challenge. Enter a current authenticator
+code or an unused recovery code to complete sign-in.
+
+The challenge expires after five minutes. Passwords are not retained
+between authentication stages.
+
+Administration navigation displays loading feedback during pending
+requests. Forms display submission feedback to discourage duplicate
+submissions.

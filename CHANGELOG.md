@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.5 — Administration workspace refinement
+
+- Corrected administrator header, sidebar and content alignment.
+- Improved dashboard density, navigation spacing and management forms.
+- Refined responsive administration and sign-in layouts.
+- Added request-driven skeleton loaders and form submission indicators.
+- Added accessible request status announcements and reduced-motion support.
+- Removed the authenticator field from the initial sign-in screen.
+- Added a separate authenticator challenge after password verification
+  when two-factor authentication is enabled.
+- Preserved TOTP replay protection, recovery codes and session security.
+- Preserved existing telemetry records, product settings and API compatibility.
+
 ## 0.1.4 — Administrator security and management
 
 ### Administrator authentication
