@@ -126,15 +126,8 @@ func secret() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func openDB(path string) (*sql.DB, error) {
-	db, e := sql.Open("sqlite", path)
+	db, e := openProtectedDatabase(path)
 	if e != nil {
-		return nil, e
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-
-	if e = configureDatabaseStorage(db); e != nil {
-		db.Close()
 		return nil, e
 	}
 	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000", "PRAGMA secure_delete=ON", `CREATE TABLE IF NOT EXISTS products(slug TEXT PRIMARY KEY,name TEXT NOT NULL,prefix TEXT NOT NULL UNIQUE,ha INTEGER NOT NULL,devices INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 0)`, `CREATE TABLE IF NOT EXISTS installs(id TEXT PRIMARY KEY,product TEXT NOT NULL REFERENCES products(slug),key_hash BLOB NOT NULL,version TEXT NOT NULL,ha TEXT NOT NULL,last_contact INTEGER NOT NULL,devices TEXT NOT NULL DEFAULT '')`, `CREATE TABLE IF NOT EXISTS reports(id TEXT NOT NULL REFERENCES installs(id) ON DELETE CASCADE,contact INTEGER NOT NULL,version TEXT NOT NULL,ha TEXT NOT NULL,PRIMARY KEY(id,contact))`, `CREATE INDEX IF NOT EXISTS reports_contact ON reports(contact)`, `CREATE INDEX IF NOT EXISTS installs_contact ON installs(last_contact)`} {
