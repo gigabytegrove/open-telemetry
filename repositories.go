@@ -63,7 +63,7 @@ func (a *app) repositoryPage(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
 		return
 	}
-	a.render(w, "repositories", page{Title: "GitHub repository discovery", Current: "admin", CSRF: a.sessionCSRF(r)})
+	a.render(w, "repositories", page{Title: "GitHub repository discovery", Current: "admin-repositories", CSRF: a.sessionCSRF(r)})
 }
 func (a *app) repositoryForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	if !a.auth(w, r) {
@@ -133,7 +133,7 @@ func (a *app) discoverRepositories(w http.ResponseWriter, r *http.Request) {
 	if !a.repositoryForm(w, r, 8192) {
 		return
 	}
-	p := page{Title: "GitHub repository discovery", Current: "admin", CSRF: a.sessionCSRF(r)}
+	p := page{Title: "GitHub repository discovery", Current: "admin-repositories", CSRF: a.sessionCSRF(r)}
 	pat := strings.TrimSpace(r.PostForm.Get("pat"))
 	r.PostForm.Del("pat")
 	r.Form.Del("pat")
@@ -258,5 +258,5 @@ func (a *app) importRepositories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.repoImport = importSnapshot{}
-	http.Redirect(w, r, "/admin#product-management", 303)
+	http.Redirect(w, r, "/admin/products", 303)
 }

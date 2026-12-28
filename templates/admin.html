@@ -1,4 +1,56 @@
-{{define "admin"}}{{template "head" .}}<div class="admin-title"><div><h1>Administration</h1><p class="lead">Adoption, versions and product reporting controls.</p></div><a class="button-link" href="/admin/security">Administrator security</a></div>{{template "metrics" .}}<h2>Active version distribution</h2>{{template "versions" .}}<h2>Reported device statistics</h2><div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table><thead><tr><th>Product</th><th>Model / measure</th><th>Quantity</th></tr></thead><tbody>{{range .Devices}}<tr><td>{{.Product}}</td><td>{{.Version}}</td><td>{{.Count}}</td></tr>{{else}}<tr><td colspan="3">No optional device reports.</td></tr>{{end}}</tbody></table></div>
-<section class="section" id="product-management"><div class="admin-title"><div><h2>Product management</h2><p>Control public visibility and reporting independently. Hiding a product excludes it from the public directory and statistics; it does not stop reporting or delete records. Enable reporting only after client qualification.</p></div><a class="button-link" href="/admin/repositories">Discover GitHub repositories</a></div>
-<div class="table-scroll" tabindex="0" role="region" aria-label="Product management"><table class="product-admin"><thead><tr><th>Product / prefix</th><th>Linked GitHub repository (private admin only)</th><th>Public directory</th><th>Report acceptance</th></tr></thead><tbody>{{range $i,$p:=.Products}}<tr><td><strong>{{.Name}}</strong><small>{{.Slug}} · {{.Prefix}}</small></td><td><form action="/admin/products" method="post"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.Slug}}"><input aria-label="GitHub repository for {{.Name}}" name="repository" value="{{.Repository}}" placeholder="gigabytegrove/repository" maxlength="130"><button class="secondary" name="action" value="repository">Save repository</button></form>{{if .Repository}}<a href="https://github.com/{{.Repository}}">Open repository</a>{{end}}</td><td><form action="/admin/products" method="post"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.Slug}}">{{if .Listed}}<p class="status-on">Listed</p><button class="secondary" name="action" value="hide">Hide</button>{{else}}<p class="status-off">Hidden</p><button class="secondary" name="action" value="show">List publicly</button>{{end}}</form></td><td><form action="/admin/products" method="post"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="slug" value="{{.Slug}}">{{if .Enabled}}<p class="status-on">Enabled</p><button name="action" value="disable" class="secondary">Disable</button>{{else}}<p class="status-off">Disabled</p><button name="action" value="enable">Enable</button>{{end}}</form></td></tr>{{end}}</tbody></table></div>
-<h3>Register a product manually</h3><form action="/admin/products" method="post" class="register"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="name">Display name</label><input id="name" name="name" required maxlength="80"><label for="slug">Product slug</label><input id="slug" name="slug" required pattern="[a-z][a-z0-9-]{1,39}"><label for="prefix">Identifier prefix</label><input id="prefix" name="prefix" required pattern="[A-Z][A-Z0-9]{1,11}"><label for="repository">GitHub repository (optional)</label><input id="repository" name="repository" placeholder="gigabytegrove/repository" maxlength="130"><label class="check"><input type="checkbox" name="ha"> Home Assistant integration</label><button name="action" value="register">Register hidden, disabled product</button></form></section>{{template "foot" .}}{{end}}
+{{define "admin"}}{{template "head" .}}
+<div class="admin-page-heading">
+<h1>Administration</h1>
+<p class="lead">Monitor installation reporting and manage participating software.</p>
+</div>
+
+    {{template "metrics" .}}
+    <section class="admin-section">
+        <h2>Reporting overview</h2>
+        <div class="admin-summary">
+            <div>
+                <span>Registered products</span>
+                <strong>{{len .Products}}</strong>
+            </div>
+            <div>
+                <span>Reported versions</span>
+                <strong>{{len .Stats}}</strong>
+            </div>
+            <div>
+                <span>Device statistics</span>
+                <strong>{{len .Devices}}</strong>
+            </div>
+        </div>
+    </section>
+    <section class="admin-section">
+        <h2>Management</h2>
+        <div class="admin-directory">
+            <a href="/admin/products">
+                <div><strong>Software registry</strong>
+                <p>Manage participating software, public visibility and report acceptance.</p></div>
+                <span aria-hidden="true">→</span>
+            </a>
+            <a href="/admin/repositories">
+                <div><strong>GitHub repositories</strong>
+                <p>Discover repositories and select software for registration.</p></div>
+                <span aria-hidden="true">→</span>
+            </a>
+            <a href="/admin/statistics">
+                <div><strong>Installation statistics</strong>
+                <p>Review adoption and active software versions.</p></div>
+                <span aria-hidden="true">→</span>
+            </a>
+            <a href="/admin/devices">
+                <div><strong>Device statistics</strong>
+                <p>Review optional device reports by product and model.</p></div>
+                <span aria-hidden="true">→</span>
+            </a>
+            <a href="/admin/security">
+                <div><strong>Administrator security</strong>
+                <p>Manage passwords, two-factor authentication and sessions.</p></div>
+                <span aria-hidden="true">→</span>
+            </a>
+        </div>
+    </section>
+
+{{template "foot" .}}{{end}}

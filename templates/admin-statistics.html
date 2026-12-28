@@ -1,0 +1,8 @@
+{{define "admin-statistics"}}{{template "head" .}}
+<div class="admin-page-heading">
+<h1>Installation statistics</h1>
+<p class="lead">Installation adoption and active software versions, including private products.</p>
+</div>
+{{template "metrics" .}}
+<section class="admin-section"><h2>Active version distribution</h2>{{template "versions" .}}</section>
+{{template "foot" .}}{{end}}

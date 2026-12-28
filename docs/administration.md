@@ -96,3 +96,22 @@ operator can reset two-factor authentication using:
 
 This operation does not reset the administrator password or remove
 telemetry records.
+
+## Administration workspace
+
+The administrator interface has its own navigation, independent of
+the public transparency portal.
+
+| Route | Purpose |
+| --- | --- |
+| `/admin` | Reporting overview |
+| `/admin/products` | Product registry and reporting controls |
+| `/admin/products/register` | Manual product registration |
+| `/admin/repositories` | GitHub repository discovery and selection |
+| `/admin/statistics` | Installation and version statistics |
+| `/admin/devices` | Optional device statistics |
+| `/admin/security` | Two-factor authentication and session management |
+| `/admin/password` | Administrator password management |
+
+All management routes require an authenticated administrator session.
+Public visibility and report acceptance remain independent controls.

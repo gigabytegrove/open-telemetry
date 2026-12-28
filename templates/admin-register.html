@@ -1,0 +1,7 @@
+{{define "admin-register"}}{{template "head" .}}
+<div class="admin-page-heading">
+<h1>Register software</h1>
+<p class="lead">New products are hidden from the public directory and reporting is disabled by default.</p>
+</div>
+<section class="admin-section admin-form-width"><h3>Register a product manually</h3><form action="/admin/products" method="post" class="register"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="name">Display name</label><input id="name" name="name" required maxlength="80"><label for="slug">Product slug</label><input id="slug" name="slug" required pattern="[a-z][a-z0-9-]{1,39}"><label for="prefix">Identifier prefix</label><input id="prefix" name="prefix" required pattern="[A-Z][A-Z0-9]{1,11}"><label for="repository">GitHub repository (optional)</label><input id="repository" name="repository" placeholder="gigabytegrove/repository" maxlength="130"><label class="check"><input type="checkbox" name="ha"> Home Assistant integration</label><button name="action" value="register">Register hidden, disabled product</button></form></section><p><a href="/admin/products">Return to software registry</a></p>
+{{template "foot" .}}{{end}}

@@ -110,7 +110,7 @@ func (a *app) passwordSettings(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
 		return
 	}
-	a.render(w, "password", page{Title: "Administrator password", Current: "admin", CSRF: a.sessionCSRF(r)})
+	a.render(w, "password", page{Title: "Administrator password", Current: "admin-password", CSRF: a.sessionCSRF(r)})
 }
 func (a *app) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
@@ -121,7 +121,7 @@ func (a *app) changePassword(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid form", 403)
 		return
 	}
-	p := page{Title: "Administrator password", Current: "admin", CSRF: a.sessionCSRF(r)}
+	p := page{Title: "Administrator password", Current: "admin-password", CSRF: a.sessionCSRF(r)}
 	fail := func(message string) { p.Error = message; a.render(w, "password", p) }
 	next := r.PostForm.Get("new_password")
 	if e := validatePassword(next); e != nil {

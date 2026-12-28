@@ -13,11 +13,9 @@
     <nav aria-label="Sign-in navigation">
         <a href="/">Public portal</a>
     </nav>
-    {{else if eq .Current "admin"}}
-    <nav aria-label="Administration navigation">
-        <a href="/admin">Administration</a>
-        <a href="/admin/repositories">Repositories</a>
-        <a href="/admin/security">Security</a>
+
+{{else if or (eq .Current "admin") (eq .Current "admin-products") (eq .Current "admin-register") (eq .Current "admin-statistics") (eq .Current "admin-devices") (eq .Current "admin-repositories") (eq .Current "admin-security") (eq .Current "admin-password")}}
+    <nav aria-label="Administrator account">
         <a href="/">Public portal</a>
         {{if .CSRF}}
         <form method="post" action="/admin/logout" class="nav-logout">
@@ -36,9 +34,45 @@
 <a href="/protocol" {{if eq .Current "protocol"}}aria-current="page"{{end}}>Developers</a>
 <a href="/faq" {{if eq .Current "faq"}}aria-current="page"{{end}}>FAQ</a>
 </nav>{{end}}</div></header>
-<main id="main" class="container">{{end}}
+
+{{if or (eq .Current "admin") (eq .Current "admin-products") (eq .Current "admin-register") (eq .Current "admin-statistics") (eq .Current "admin-devices") (eq .Current "admin-repositories") (eq .Current "admin-security") (eq .Current "admin-password")}}
+<div class="admin-workspace">
+    <aside class="admin-sidebar">
+        <nav aria-label="Administration navigation">
+            <span class="admin-nav-heading">Workspace</span>
+            <a href="/admin" {{if eq .Current "admin"}}aria-current="page"{{end}}>Overview</a>
+            <span class="admin-nav-heading">Software</span>
+            <a href="/admin/products" {{if or (eq .Current "admin-products") (eq .Current "admin-register")}}aria-current="page"{{end}}>Software registry</a>
+            <a href="/admin/repositories" {{if eq .Current "admin-repositories"}}aria-current="page"{{end}}>GitHub repositories</a>
+            <span class="admin-nav-heading">Reporting</span>
+            <a href="/admin/statistics" {{if eq .Current "admin-statistics"}}aria-current="page"{{end}}>Installations</a>
+            <a href="/admin/devices" {{if eq .Current "admin-devices"}}aria-current="page"{{end}}>Device statistics</a>
+            <span class="admin-nav-heading">Settings</span>
+            <a href="/admin/security" {{if eq .Current "admin-security"}}aria-current="page"{{end}}>Security</a>
+            <a href="/admin/password" {{if eq .Current "admin-password"}}aria-current="page"{{end}}>Password</a>
+        </nav>
+    </aside>
+    <main id="main" class="admin-content">
+{{else}}
+    <main id="main" class="container">
+{{end}}
+{{end}}
 {{define "foot"}}</main>
+{{if or (eq .Current "admin") (eq .Current "admin-products") (eq .Current "admin-register") (eq .Current "admin-statistics") (eq .Current "admin-devices") (eq .Current "admin-repositories") (eq .Current "admin-security") (eq .Current "admin-password")}}
+</div>
+<footer class="admin-footer">
+    <span>Gigabyte Grove Open Telemetry</span>
+    <span>v{{.Version}}</span>
+</footer>
+</body></html>
+{{else if eq .Current "login"}}
+<footer class="admin-footer">
+    <span>Gigabyte Grove Open Telemetry</span>
+    <span>v{{.Version}}</span>
+</footer>
+</body></html>
+{{else}}
 <footer><div class="footer-inner"><div class="footer-brand"><img src="/logo.svg" alt="Gigabyte Grove"><div><strong>Gigabyte Grove Open Telemetry</strong><p>First-party installation reporting for Gigabyte Grove software.</p><a href="https://gigabytegrove.com">GigabyteGrove.com</a></div></div>
-<div class="footer-links"><div><strong>Transparency</strong><a href="/privacy">Privacy and retention</a><a href="/transparency">How reporting works</a><a href="/faq">Common questions</a></div><div><strong>Resources</strong><a href="/protocol">API specification</a><a href="https://github.com/gigabytegrove/open-telemetry">Source repository</a><a href="https://github.com/gigabytegrove/open-telemetry/releases">Release history</a></div></div></div><div class="footer-bottom"><span>Operated by Gigabyte Grove</span><span>Open Telemetry v{{.Version}}</span></div></footer></body></html>{{end}}
+<div class="footer-links"><div><strong>Transparency</strong><a href="/privacy">Privacy and retention</a><a href="/transparency">How reporting works</a><a href="/faq">Common questions</a></div><div><strong>Resources</strong><a href="/protocol">API specification</a><a href="https://github.com/gigabytegrove/open-telemetry">Source repository</a><a href="https://github.com/gigabytegrove/open-telemetry/releases">Release history</a></div></div></div><div class="footer-bottom"><span>Operated by Gigabyte Grove</span><span>Open Telemetry v{{.Version}}</span></div></footer></body></html>{{end}}{{end}}
 {{define "metrics"}}<div class="metrics"><div><span>Last 24 hours</span><strong>{{.Today}}</strong></div><div><span>Last 7 days</span><strong>{{.Week}}</strong></div><div><span>Last 30 days</span><strong>{{.Active}}</strong></div><div><span>Retained installations</span><strong>{{.Total}}</strong></div></div>{{end}}
 {{define "versions"}}<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable data table"><table><thead><tr><th>Product</th><th>Version</th><th>Active installations</th></tr></thead><tbody>{{range .Stats}}<tr><td>{{.Product}}</td><td><code>{{.Version}}</code></td><td>{{.Count}}</td></tr>{{else}}<tr><td colspan="3">No qualifying reports.</td></tr>{{end}}</tbody></table></div>{{end}}

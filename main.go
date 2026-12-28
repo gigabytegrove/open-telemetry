@@ -184,6 +184,10 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /products", a.productsPage)
 	mux.HandleFunc("GET /statistics", a.statsPage)
 	mux.HandleFunc("GET /admin", a.admin)
+	mux.HandleFunc("GET /admin/products", a.admin)
+	mux.HandleFunc("GET /admin/products/register", a.admin)
+	mux.HandleFunc("GET /admin/statistics", a.admin)
+	mux.HandleFunc("GET /admin/devices", a.admin)
 	mux.HandleFunc("GET /admin/login", a.loginPage)
 	mux.HandleFunc("POST /admin/login", a.login)
 	mux.HandleFunc("POST /admin/logout", a.logout)
@@ -592,7 +596,26 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", 503)
 		return
 	}
-	a.render(w, "admin", p)
+	name := "admin"
+	switch r.URL.Path {
+	case "/admin/products":
+		name = "admin-products"
+		p.Title = "Software registry"
+		p.Current = "admin-products"
+	case "/admin/products/register":
+		name = "admin-register"
+		p.Title = "Register software"
+		p.Current = "admin-register"
+	case "/admin/statistics":
+		name = "admin-statistics"
+		p.Title = "Installation statistics"
+		p.Current = "admin-statistics"
+	case "/admin/devices":
+		name = "admin-devices"
+		p.Title = "Device statistics"
+		p.Current = "admin-devices"
+	}
+	a.render(w, name, p)
 }
 func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
@@ -647,7 +670,7 @@ func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Product not found.", 404)
 		return
 	}
-	http.Redirect(w, r, "/admin#product-management", 303)
+	http.Redirect(w, r, "/admin/products", 303)
 }
 func (a *app) cleanup() error {
 	cut := time.Now().Add(-time.Duration(a.retention) * day).Unix()

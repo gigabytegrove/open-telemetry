@@ -175,7 +175,7 @@ func (a *app) securityPage(w http.ResponseWriter, r *http.Request) {
 
 	p := page{
 		Title:   "Administrator security",
-		Current: "admin",
+		Current: "admin-security",
 		CSRF:    a.sessionCSRF(r),
 	}
 
@@ -199,6 +199,7 @@ func (a *app) securityPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) securityAction(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if !a.auth(w, r) {
 		return
 	}
@@ -233,7 +234,7 @@ func (a *app) securityAction(w http.ResponseWriter, r *http.Request) {
 
 	p := page{
 		Title:   "Administrator security",
-		Current: "admin",
+		Current: "admin-security",
 		CSRF:    a.sessionCSRF(r),
 	}
 
