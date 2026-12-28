@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -130,6 +131,12 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	if e = configureDatabaseStorage(db); e != nil {
+		db.Close()
+		return nil, e
+	}
 	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000", "PRAGMA secure_delete=ON", `CREATE TABLE IF NOT EXISTS products(slug TEXT PRIMARY KEY,name TEXT NOT NULL,prefix TEXT NOT NULL UNIQUE,ha INTEGER NOT NULL,devices INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 0)`, `CREATE TABLE IF NOT EXISTS installs(id TEXT PRIMARY KEY,product TEXT NOT NULL REFERENCES products(slug),key_hash BLOB NOT NULL,version TEXT NOT NULL,ha TEXT NOT NULL,last_contact INTEGER NOT NULL,devices TEXT NOT NULL DEFAULT '')`, `CREATE TABLE IF NOT EXISTS reports(id TEXT NOT NULL REFERENCES installs(id) ON DELETE CASCADE,contact INTEGER NOT NULL,version TEXT NOT NULL,ha TEXT NOT NULL,PRIMARY KEY(id,contact))`, `CREATE INDEX IF NOT EXISTS reports_contact ON reports(contact)`, `CREATE INDEX IF NOT EXISTS installs_contact ON installs(last_contact)`} {
 		if _, e = db.Exec(q); e != nil {
 			db.Close()
@@ -144,6 +151,11 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, e
 	}
+	if e = migrateStorageAccounting(db); e != nil {
+		db.Close()
+		return nil, e
+	}
+
 	return db, nil
 }
 func newApp(db *sql.DB, password string, retention int, public bool) (*app, error) {
@@ -170,6 +182,7 @@ func (a *app) limit() bool {
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	apiSlots := make(chan struct{}, maximumConcurrentAPIRequests)
+	publicSlots := make(chan struct{}, maximumDynamicPublicRequests)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if a.db.PingContext(r.Context()) != nil {
 			http.Error(w, "unavailable", 503)
@@ -243,7 +256,23 @@ func (a *app) routes() http.Handler {
 			return
 		}
 
+		if dynamicPublicRequest(r) {
+			select {
+			case publicSlots <- struct{}{}:
+				defer func() { <-publicSlots }()
+			default:
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "Temporarily unavailable.", 503)
+				return
+			}
+		}
+
 		if strings.HasPrefix(r.URL.Path, "/api/") {
+			ctx, cancel := context.WithTimeout(
+				r.Context(), apiProcessingTimeout,
+			)
+			defer cancel()
+			r = r.WithContext(ctx)
 			select {
 			case apiSlots <- struct{}{}:
 				defer func() { <-apiSlots }()
@@ -358,6 +387,12 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Unix()
 	if errors.Is(e, sql.ErrNoRows) {
 		// Bounded enrollment to limit unauthenticated storage abuse.
+		if !enforceStorageCapacity(
+			w, r, tx, "installations", maximumInstallations,
+		) {
+			return
+		}
+
 		var recent int
 		if e = tx.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM installs WHERE last_contact>=?", now-60).Scan(&recent); e != nil || recent >= 1000 {
 			problem(w, 429, "registration_capacity")
@@ -384,6 +419,12 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) {
 		problem(w, 503, "unavailable")
 		return
 	}
+	if !enforceStorageCapacity(
+		w, r, tx, "reports", maximumHistoricalReports,
+	) {
+		return
+	}
+
 	if _, e = tx.ExecContext(r.Context(), "INSERT INTO reports VALUES(?,?,?,?)", x.ID, now, x.Version, x.HA); e != nil {
 		problem(w, 503, "unavailable")
 		return
