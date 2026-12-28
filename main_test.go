@@ -91,9 +91,9 @@ func TestReportingLifecycle(t *testing.T) {
 	if e = db.QueryRow("SELECT COUNT(*) FROM reports").Scan(&n); e != nil || n != 0 {
 		t.Fatal("cascade failed")
 	}
-	expect(req("GET", "/admin", "", nil), 401)
+	expect(req("GET", "/admin", "", nil), 303)
 	r = httptest.NewRequest("GET", "/admin", nil)
-	r.SetBasicAuth("admin", "test-admin-password-long-enough")
+	attachTestSession(t, a, r, "test-admin-password-long-enough")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	expect(w, 200)

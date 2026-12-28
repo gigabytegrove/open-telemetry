@@ -31,7 +31,7 @@ func TestPasswordChangeAndPersistence(t *testing.T) {
 	req := func(h http.Handler, method, path, password string, form url.Values) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.SetBasicAuth("admin", password)
+		attachTestSession(t, a, r, password)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w
@@ -58,7 +58,7 @@ func TestPasswordChangeAndPersistence(t *testing.T) {
 	if w := req(h, "POST", "/admin/password", old, base); w.Code != 200 || !strings.Contains(w.Body.String(), "password has been changed") {
 		t.Fatalf("change failed: %d", w.Code)
 	}
-	if w := req(h, "GET", "/admin", old, nil); w.Code != 401 {
+	if w := req(h, "GET", "/admin", old, nil); w.Code != 303 {
 		t.Fatal("old credential still works")
 	}
 	if w := req(h, "GET", "/admin", next, nil); w.Code != 200 {
@@ -76,10 +76,11 @@ func TestPasswordChangeAndPersistence(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	a = restored
 	if w := req(restored.routes(), "GET", "/admin", next, nil); w.Code != 200 {
 		t.Fatal("new credential did not survive restart")
 	}
-	if w := req(restored.routes(), "GET", "/admin", old, nil); w.Code != 401 {
+	if w := req(restored.routes(), "GET", "/admin", old, nil); w.Code != 303 {
 		t.Fatal("old credential accepted after restart")
 	}
 }

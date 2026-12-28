@@ -90,6 +90,8 @@ type app struct {
 	password     adminCredential
 	passwordFile string
 	passwordMu   sync.Mutex
+	sessionMu    sync.Mutex
+	sessions     map[[32]byte]adminSession
 	authFailures int
 	authWindow   time.Time
 	csrf         string
@@ -173,6 +175,9 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /products", a.productsPage)
 	mux.HandleFunc("GET /statistics", a.statsPage)
 	mux.HandleFunc("GET /admin", a.admin)
+	mux.HandleFunc("GET /admin/login", a.loginPage)
+	mux.HandleFunc("POST /admin/login", a.login)
+	mux.HandleFunc("POST /admin/logout", a.logout)
 	mux.HandleFunc("POST /admin/products", a.adminProduct)
 	mux.HandleFunc("GET /admin/repositories", a.repositoryPage)
 	mux.HandleFunc("POST /admin/repositories/discover", a.discoverRepositories)
@@ -555,25 +560,21 @@ func (a *app) statsPage(w http.ResponseWriter, r *http.Request) {
 	a.render(w, "statistics", p)
 }
 func (a *app) auth(w http.ResponseWriter, r *http.Request) bool {
-	u, p, ok := r.BasicAuth()
-	valid, limited := a.authenticate(u, p, ok)
-	if limited {
-		w.Header().Set("Retry-After", "60")
-		http.Error(w, "Too many authentication failures. Try again in a minute.", 429)
-		return false
+	if _, ok := a.session(r); ok {
+		return true
 	}
-	if !valid {
-		w.Header().Set("WWW-Authenticate", `Basic realm="Open Telemetry administration", charset="UTF-8"`)
-		http.Error(w, "Authentication required", 401)
-		return false
+	if r.Method == http.MethodGet {
+		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+	} else {
+		http.Error(w, "Authentication required.", http.StatusUnauthorized)
 	}
-	return true
+	return false
 }
 func (a *app) admin(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
 		return
 	}
-	p := page{Title: "Administration", Current: "admin", CSRF: a.csrf}
+	p := page{Title: "Administration", Current: "admin", CSRF: a.sessionCSRF(r)}
 	var e error
 	p.Products, e = a.allProducts()
 	if e != nil || a.statistics(&p, false) != nil {
@@ -587,7 +588,7 @@ func (a *app) adminProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if r.ParseForm() != nil || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
+	if r.ParseForm() != nil || !a.validCSRF(r) {
 		http.Error(w, "invalid form", 403)
 		return
 	}

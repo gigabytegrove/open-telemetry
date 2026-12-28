@@ -110,18 +110,18 @@ func (a *app) passwordSettings(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
 		return
 	}
-	a.render(w, "password", page{Title: "Administrator password", Current: "admin", CSRF: a.csrf})
+	a.render(w, "password", page{Title: "Administrator password", Current: "admin", CSRF: a.sessionCSRF(r)})
 }
 func (a *app) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if r.ParseForm() != nil || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
+	if r.ParseForm() != nil || !a.validCSRF(r) {
 		http.Error(w, "Invalid form", 403)
 		return
 	}
-	p := page{Title: "Administrator password", Current: "admin", CSRF: a.csrf}
+	p := page{Title: "Administrator password", Current: "admin", CSRF: a.sessionCSRF(r)}
 	fail := func(message string) { p.Error = message; a.render(w, "password", p) }
 	next := r.PostForm.Get("new_password")
 	if e := validatePassword(next); e != nil {
@@ -149,7 +149,9 @@ func (a *app) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	a.password = c
 	a.authFailures = 0
-	p.Notice = "Your password has been changed. Use the new password the next time your browser requests administrator credentials."
+	a.revokeSessions()
+	setAdminCookie(w, r, "", -1)
+	p.Notice = "Your password has been changed. All sessions have been revoked. Sign in with your new password."
 	a.render(w, "password", p)
 }
 func (a *app) authenticate(username, password string, provided bool) (bool, bool) {

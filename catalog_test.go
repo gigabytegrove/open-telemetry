@@ -93,7 +93,7 @@ func TestGitHubDiscoveryAndSelection(t *testing.T) {
 		r := httptest.NewRequest("POST", path, strings.NewReader(values.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if auth {
-			r.SetBasicAuth("admin", "test-bootstrap-password-123456789")
+			attachTestSession(t, a, r, "test-bootstrap-password-123456789")
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

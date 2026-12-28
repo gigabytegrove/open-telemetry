@@ -63,14 +63,14 @@ func (a *app) repositoryPage(w http.ResponseWriter, r *http.Request) {
 	if !a.auth(w, r) {
 		return
 	}
-	a.render(w, "repositories", page{Title: "GitHub repository discovery", Current: "admin", CSRF: a.csrf})
+	a.render(w, "repositories", page{Title: "GitHub repository discovery", Current: "admin", CSRF: a.sessionCSRF(r)})
 }
 func (a *app) repositoryForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	if !a.auth(w, r) {
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	if r.ParseForm() != nil || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
+	if r.ParseForm() != nil || !a.validCSRF(r) {
 		http.Error(w, "Invalid form.", 403)
 		return false
 	}
@@ -133,7 +133,7 @@ func (a *app) discoverRepositories(w http.ResponseWriter, r *http.Request) {
 	if !a.repositoryForm(w, r, 8192) {
 		return
 	}
-	p := page{Title: "GitHub repository discovery", Current: "admin", CSRF: a.csrf}
+	p := page{Title: "GitHub repository discovery", Current: "admin", CSRF: a.sessionCSRF(r)}
 	pat := strings.TrimSpace(r.PostForm.Get("pat"))
 	r.PostForm.Del("pat")
 	r.Form.Del("pat")

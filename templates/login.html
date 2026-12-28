@@ -1,0 +1,23 @@
+{{define "login"}}{{template "head" .}}
+<section class="admin-login">
+    <div class="login-heading">
+        <img src="/logo.svg" alt="Gigabyte Grove" width="180">
+        <h1>Administrator sign in</h1>
+        <p>Manage Open Telemetry reporting and software registrations.</p>
+    </div>
+    <form action="/admin/login" method="post" class="settings-form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{if .Error}}
+        <div class="notice error" role="alert">{{.Error}}</div>
+        {{end}}
+        <label for="username">Username</label>
+        <input id="username" name="username" value="admin"
+               autocomplete="username" required maxlength="80">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password"
+               autocomplete="current-password" required maxlength="256">
+        <button type="submit">Sign in</button>
+    </form>
+    <p><a href="/">Return to the transparency portal</a></p>
+</section>
+{{template "foot" .}}{{end}}
