@@ -89,11 +89,30 @@ func TestGitHubDiscoveryAndSelection(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`[{"name":"internal-example","full_name":"gigabytegrove/internal-example","private":true,"visibility":"private"},{"name":"not-chosen","full_name":"gigabytegrove/not-chosen","private":false,"visibility":"public"},{"name":"monita","full_name":"gigabytegrove/monita","private":false}]`))}, nil
 	})}
 	h := a.routes()
+
+	// Repository discovery and import belong to the same
+	// authenticated browser session.
+	var sessionCookie *http.Cookie
+
 	post := func(path string, values url.Values, auth bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", path, strings.NewReader(values.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if auth {
-			attachTestSession(t, a, r, "test-bootstrap-password-123456789")
+			if sessionCookie == nil {
+				attachTestSession(
+					t, a, r,
+					"test-bootstrap-password-123456789",
+				)
+
+				cookie, err := r.Cookie(adminCookie)
+				if err != nil {
+					t.Fatalf("missing authenticated session: %v", err)
+				}
+
+				sessionCookie = cookie
+			} else {
+				r.AddCookie(sessionCookie)
+			}
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -110,8 +129,29 @@ func TestGitHubDiscoveryAndSelection(t *testing.T) {
 	id := a.repoImport.ID
 	full := "gigabytegrove/internal-example"
 	data := url.Values{"csrf": {a.csrf}, "import_id": {id}, "selected": {full}, "slug." + full: {"internal-example"}, "prefix." + full: {"INT"}, "name." + full: {"Undisclosed Example"}}
+	// A second valid administrator session must not be able
+	// to consume the original session's repository snapshot.
+	originalSession := sessionCookie
+	sessionCookie = nil
+
+	if w = post("/admin/repositories/import", data, true); w.Code != 409 {
+		t.Fatalf(
+			"cross-session import was not rejected: %d: %s",
+			w.Code, w.Body.String(),
+		)
+	}
+
+	if sessionCookie == nil ||
+		sessionCookie.Value == originalSession.Value {
+		t.Fatal("test did not establish an independent session")
+	}
+
+	// Rejecting the second session must not invalidate the
+	// legitimate owner's pending repository import.
+	sessionCookie = originalSession
+
 	if w = post("/admin/repositories/import", data, true); w.Code != 303 {
-		t.Fatalf("import failed %d: %s", w.Code, w.Body.String())
+		t.Fatalf("owner import failed %d: %s", w.Code, w.Body.String())
 	}
 	var repo string
 	var enabled, listed bool

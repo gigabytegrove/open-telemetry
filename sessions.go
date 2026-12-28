@@ -271,9 +271,11 @@ func setAdminCookie(w http.ResponseWriter, r *http.Request, value string, age in
 
 func (a *app) revokeSessions() {
 	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
 	clear(a.sessions)
 	clear(a.loginChallenges)
+	a.sessionMu.Unlock()
+
+	a.revokeRepositoryImport()
 }
 
 func (a *app) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -487,6 +489,12 @@ func (a *app) logout(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, sha256.Sum256([]byte(c.Value)))
 		a.sessionMu.Unlock()
 	}
+
+	a.repoMu.Lock()
+	if snapshotOwnedBy(a.repoImport, r) {
+		a.repoImport = importSnapshot{}
+	}
+	a.repoMu.Unlock()
 
 	setAdminCookie(w, r, "", -1)
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)

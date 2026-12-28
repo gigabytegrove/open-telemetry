@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -27,9 +28,34 @@ type repoChoice struct {
 	Private, Archived                                bool
 }
 type importSnapshot struct {
-	ID      string
-	Expires time.Time
-	Choices map[string]repoChoice
+	SessionHash [32]byte
+	ID          string
+	Expires     time.Time
+	Choices     map[string]repoChoice
+}
+
+// Only one outbound repository discovery may run at a time.
+var repositoryDiscoverySlot = make(chan struct{}, 1)
+
+func repositorySessionHash(r *http.Request) ([32]byte, bool) {
+	cookie, err := r.Cookie(adminCookie)
+	if err != nil || len(cookie.Value) != 43 {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256([]byte(cookie.Value)), true
+}
+
+func snapshotOwnedBy(snapshot importSnapshot, r *http.Request) bool {
+	key, ok := repositorySessionHash(r)
+	return ok && subtle.ConstantTimeCompare(
+		key[:], snapshot.SessionHash[:],
+	) == 1
+}
+
+func (a *app) revokeRepositoryImport() {
+	a.repoMu.Lock()
+	a.repoImport = importSnapshot{}
+	a.repoMu.Unlock()
 }
 
 var nonSlug = regexp.MustCompile("[^a-z0-9-]+")
@@ -76,11 +102,44 @@ func (a *app) repositoryForm(w http.ResponseWriter, r *http.Request, limit int64
 	}
 	return true
 }
+func validGitHubAPIDestination(u *url.URL) bool {
+	return u != nil &&
+		u.Scheme == "https" &&
+		u.Host == "api.github.com" &&
+		u.User == nil &&
+		u.Fragment == "" &&
+		u.Path == "/orgs/gigabytegrove/repos"
+}
+
 func (a *app) fetchRepositories(ctx context.Context, pat string) ([]githubRepository, error) {
 	client := a.githubClient
 	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		transport.MaxIdleConns = 2
+		transport.MaxIdleConnsPerHost = 2
+		transport.MaxConnsPerHost = 2
+		transport.ResponseHeaderTimeout = 8 * time.Second
+		transport.TLSHandshakeTimeout = 5 * time.Second
+		transport.MaxResponseHeaderBytes = 65536
+		defer transport.CloseIdleConnections()
+
+		client = &http.Client{
+			Transport: transport,
+			Timeout:   12 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
+	// Never follow redirects, including when a custom client is used.
+	isolated := *client
+	isolated.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	isolated.Jar = nil
+	client = &isolated
+
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	var all []githubRepository
@@ -90,6 +149,9 @@ func (a *app) fetchRepositories(ctx context.Context, pat string) ([]githubReposi
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return nil, errors.New("GitHub request could not be created.")
+		}
+		if !validGitHubAPIDestination(req.URL) {
+			return nil, errors.New("Invalid GitHub API destination.")
 		}
 		req.Header.Set("Authorization", "Bearer "+pat)
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -142,6 +204,21 @@ func (a *app) discoverRepositories(w http.ResponseWriter, r *http.Request) {
 		a.render(w, "repositories", p)
 		return
 	}
+	owner, ok := repositorySessionHash(r)
+	if !ok {
+		http.Error(w, "Authentication required.", 401)
+		return
+	}
+
+	select {
+	case repositoryDiscoverySlot <- struct{}{}:
+		defer func() { <-repositoryDiscoverySlot }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Repository discovery already running.", 503)
+		return
+	}
+
 	repos, err := a.fetchRepositories(r.Context(), pat)
 	pat = ""
 	if err != nil {
@@ -162,7 +239,7 @@ func (a *app) discoverRepositories(w http.ResponseWriter, r *http.Request) {
 			byRepo[strings.ToLower(prod.Repository)] = prod
 		}
 	}
-	snapshot := importSnapshot{ID: secret(), Expires: time.Now().Add(15 * time.Minute), Choices: map[string]repoChoice{}}
+	snapshot := importSnapshot{SessionHash: owner, ID: secret(), Expires: time.Now().Add(15 * time.Minute), Choices: map[string]repoChoice{}}
 	for _, repo := range repos {
 		c := repoChoice{FullName: repo.FullName, Name: repo.Name, Slug: suggestSlug(repo.Name), Prefix: suggestPrefix(repo.Name), Private: repo.Private, Archived: repo.Archived}
 		if prod, ok := byRepo[strings.ToLower(repo.FullName)]; ok {
@@ -187,6 +264,12 @@ func (a *app) discoverRepositories(w http.ResponseWriter, r *http.Request) {
 		p.Repositories = append(p.Repositories, c)
 	}
 	a.repoMu.Lock()
+	// Revalidate authorization after the outbound network request.
+	if _, valid := a.session(r); !valid {
+		a.repoMu.Unlock()
+		http.Error(w, "Authentication required.", 401)
+		return
+	}
 	a.repoImport = snapshot
 	a.repoMu.Unlock()
 	time.AfterFunc(time.Until(snapshot.Expires), func() {
@@ -206,7 +289,9 @@ func (a *app) importRepositories(w http.ResponseWriter, r *http.Request) {
 	a.repoMu.Lock()
 	defer a.repoMu.Unlock()
 	snapshot := a.repoImport
-	if snapshot.ID == "" || time.Now().After(snapshot.Expires) || subtle.ConstantTimeCompare([]byte(snapshot.ID), []byte(r.PostForm.Get("import_id"))) != 1 {
+	if snapshot.ID == "" ||
+		!snapshotOwnedBy(snapshot, r) ||
+		!time.Now().Before(snapshot.Expires) || subtle.ConstantTimeCompare([]byte(snapshot.ID), []byte(r.PostForm.Get("import_id"))) != 1 {
 		http.Error(w, "Repository list expired. Discover repositories again.", 409)
 		return
 	}
@@ -237,16 +322,16 @@ func (a *app) importRepositories(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var oldRepo, oldPrefix string
-		err = tx.QueryRow("SELECT repository,prefix FROM products WHERE slug=?", slug).Scan(&oldRepo, &oldPrefix)
+		err = tx.QueryRowContext(r.Context(), "SELECT repository,prefix FROM products WHERE slug=?", slug).Scan(&oldRepo, &oldPrefix)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.Exec("INSERT INTO products(slug,name,prefix,ha,devices,enabled,listed,repository) VALUES(?,?,?,?,0,0,0,?)", slug, name, prefix, r.PostForm.Get("ha."+full) == "on", full)
+			_, err = tx.ExecContext(r.Context(), "INSERT INTO products(slug,name,prefix,ha,devices,enabled,listed,repository) VALUES(?,?,?,?,0,0,0,?)", slug, name, prefix, r.PostForm.Get("ha."+full) == "on", full)
 		case err == nil:
 			if oldRepo != "" && !strings.EqualFold(oldRepo, full) || oldPrefix != prefix {
 				http.Error(w, "Existing product link or prefix conflicts with selection. No changes saved.", 409)
 				return
 			}
-			_, err = tx.Exec("UPDATE products SET repository=? WHERE slug=?", full, slug)
+			_, err = tx.ExecContext(r.Context(), "UPDATE products SET repository=? WHERE slug=?", full, slug)
 		}
 		if err != nil {
 			http.Error(w, "Import conflict or database error. No changes saved.", 409)
