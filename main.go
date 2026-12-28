@@ -169,6 +169,7 @@ func (a *app) limit() bool {
 }
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
+	apiSlots := make(chan struct{}, maximumConcurrentAPIRequests)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if a.db.PingContext(r.Context()) != nil {
 			http.Error(w, "unavailable", 503)
@@ -237,6 +238,22 @@ func (a *app) routes() http.Handler {
 			http.Error(w, "rate limit exceeded", 429)
 			return
 		}
+		if rejectCrossSiteMutation(r) {
+			http.Error(w, "Cross-site request rejected.", 403)
+			return
+		}
+
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			select {
+			case apiSlots <- struct{}{}:
+				defer func() { <-apiSlots }()
+			default:
+				w.Header().Set("Retry-After", "5")
+				problem(w, 503, "temporarily_unavailable")
+				return
+			}
+		}
+
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -249,26 +266,31 @@ func problem(w http.ResponseWriter, status int, code string) {
 	respond(w, status, map[string]string{"error": code})
 }
 func readJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-		problem(w, 415, "application_json_required")
-		return false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if d.Decode(target) != nil || d.Decode(new(any)) != io.EOF {
-		problem(w, 400, "invalid_payload")
-		return false
-	}
-	return true
+	return strictJSON(w, r, target)
 }
 func token(r *http.Request) ([32]byte, bool) {
-	v := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	b, e := base64.RawURLEncoding.DecodeString(v)
-	if e != nil || len(b) != 32 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	headers := r.Header.Values("Authorization")
+
+	if len(headers) != 1 ||
+		!strings.HasPrefix(headers[0], "Bearer ") {
 		return [32]byte{}, false
 	}
-	return sha256.Sum256(b), true
+
+	encoded := strings.TrimPrefix(headers[0], "Bearer ")
+
+	if len(encoded) != 43 {
+		return [32]byte{}, false
+	}
+
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+
+	if err != nil ||
+		len(decoded) != 32 ||
+		base64.RawURLEncoding.EncodeToString(decoded) != encoded {
+		return [32]byte{}, false
+	}
+
+	return sha256.Sum256(decoded), true
 }
 func (a *app) accept(w http.ResponseWriter, r *http.Request) {
 	key, ok := token(r)
@@ -291,7 +313,7 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var p product
-	e = tx.QueryRow("SELECT slug,name,prefix,ha,devices,enabled FROM products WHERE slug=?", x.Product).Scan(&p.Slug, &p.Name, &p.Prefix, &p.HA, &p.Devices, &p.Enabled)
+	e = tx.QueryRowContext(r.Context(), "SELECT slug,name,prefix,ha,devices,enabled FROM products WHERE slug=?", x.Product).Scan(&p.Slug, &p.Name, &p.Prefix, &p.HA, &p.Devices, &p.Enabled)
 	if errors.Is(e, sql.ErrNoRows) {
 		problem(w, 400, "unknown_product")
 		return
@@ -332,16 +354,16 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) {
 	var oldKey []byte
 	var oldProduct, oldVersion, oldHA, oldOptional string
 	var last int64
-	e = tx.QueryRow("SELECT key_hash,product,version,ha,last_contact,devices FROM installs WHERE id=?", x.ID).Scan(&oldKey, &oldProduct, &oldVersion, &oldHA, &last, &oldOptional)
+	e = tx.QueryRowContext(r.Context(), "SELECT key_hash,product,version,ha,last_contact,devices FROM installs WHERE id=?", x.ID).Scan(&oldKey, &oldProduct, &oldVersion, &oldHA, &last, &oldOptional)
 	now := time.Now().UTC().Unix()
 	if errors.Is(e, sql.ErrNoRows) {
 		// Bounded enrollment to limit unauthenticated storage abuse.
 		var recent int
-		if e = tx.QueryRow("SELECT COUNT(*) FROM installs WHERE last_contact>=?", now-60).Scan(&recent); e != nil || recent >= 1000 {
+		if e = tx.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM installs WHERE last_contact>=?", now-60).Scan(&recent); e != nil || recent >= 1000 {
 			problem(w, 429, "registration_capacity")
 			return
 		}
-		_, e = tx.Exec("INSERT INTO installs VALUES(?,?,?,?,?,?,?)", x.ID, x.Product, key[:], x.Version, x.HA, now, optional)
+		_, e = tx.ExecContext(r.Context(), "INSERT INTO installs VALUES(?,?,?,?,?,?,?)", x.ID, x.Product, key[:], x.Version, x.HA, now, optional)
 	} else if e == nil {
 		if subtle.ConstantTimeCompare(key[:], oldKey) != 1 || oldProduct != x.Product {
 			problem(w, 403, "installation_authentication_failed")
@@ -351,17 +373,18 @@ func (a *app) accept(w http.ResponseWriter, r *http.Request) {
 			respond(w, 200, map[string]any{"accepted": true, "last_contact": stamp(last), "deduplicated": true})
 			return
 		}
-		if now <= last {
-			problem(w, 429, "retry_after_one_second")
+		if now-last < 60 {
+			w.Header().Set("Retry-After", "60")
+			problem(w, 429, "report_rate_limited")
 			return
 		}
-		_, e = tx.Exec("UPDATE installs SET version=?,ha=?,last_contact=?,devices=? WHERE id=?", x.Version, x.HA, now, optional, x.ID)
+		_, e = tx.ExecContext(r.Context(), "UPDATE installs SET version=?,ha=?,last_contact=?,devices=? WHERE id=?", x.Version, x.HA, now, optional, x.ID)
 	}
 	if e != nil {
 		problem(w, 503, "unavailable")
 		return
 	}
-	if _, e = tx.Exec("INSERT INTO reports VALUES(?,?,?,?)", x.ID, now, x.Version, x.HA); e != nil {
+	if _, e = tx.ExecContext(r.Context(), "INSERT INTO reports VALUES(?,?,?,?)", x.ID, now, x.Version, x.HA); e != nil {
 		problem(w, 503, "unavailable")
 		return
 	}
